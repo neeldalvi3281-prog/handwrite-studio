@@ -1,0 +1,31 @@
+{
+  "name": "handwrite-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Offline-first handwriting generator with real paper calibration",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test:detector": "node scripts/detector-check.ts",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "canvas-txt": "^5.0.2",
+    "idb-keyval": "6.3.0",
+    "imagetracerjs": "^1.2.6",
+    "jspdf": "^4.2.1",
+    "marked": "^18.4.0",
+    "opentype.js": "^2.0.0",
+    "roughjs": "^4.6.6",
+    "scanic": "1.8.0",
+    "simplex-noise": "^4.0.3"
+  },
+  "devDependencies": {
+    "@types/opentype.js": "^1.3.10",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  }
+}

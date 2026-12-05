@@ -1,0 +1,196 @@
+<div align="center">
+
+# Handwrite Studio
+
+**Turn typed assignments into realistic handwritten PDFs — fully offline.**
+
+<p>
+  <img alt="TypeScript 5.9" src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white">
+  <img alt="Vite 8" src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white">
+  <img alt="Offline first" src="https://img.shields.io/badge/offline-first-2ea44f?style=flat-square">
+  <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-6e7781?style=flat-square">
+</p>
+
+[Quick start](#quick-start) · [Features](#features) · [How it works](#how-it-works) · [Benchmarks](#benchmarks) · [Desktop](#desktop-tauri)
+
+<img src="docs/screenshot.png" alt="Handwrite Studio workspace with a calibrated college-ruled sheet and handwritten preview" width="100%" />
+
+</div>
+
+> A local-first writing studio: paste an assignment, pick real notebook paper, tune the pen and camera, then export a multi-page PDF that looks photographed on a desk rather than printed by a computer.
+
+---
+
+## Why it exists
+
+Most "handwriting generators" produce clean, repetitive vector text that is obvious at a glance. Handwrite Studio starts from the paper — procedural ruled sheets or a photo of your own notebook — and composites ink onto that surface first. Every page gets deterministic pen pressure, baseline drift, camera tilt, scanner color grading and JPEG grain, so the result survives close inspection and never re-flows text off the ruled lines.
+
+Everything runs in the browser or a Tauri desktop shell. No accounts, no uploads, no telemetry.
+
+## Features
+
+| | Feature | What it does |
+|---|---|---|
+| 📄 | **Procedural paper** | Three built-in A4 sheets (Classic College Ruled, Assignment, Lab) painted at 1240 × 1754 with seeded grain, rules and margins. |
+| 📐 | **Photo calibration** | Upload a notebook photo; `scanic` flattens it automatically, with a draggable 4-corner fallback and live line/margin/header overlays. |
+| ✍️ | **Handwriting engine** | `opentype.js` glyph metrics + seeded Bézier perturbation, micro-rotation, baseline jitter and word-spacing variance. |
+| 🎥 | **Camera variance** | Per-page rotation (≤ ±0.75°), overscan zoom, pan and a soft-light hotspot — always at least 1.015× so no blank corner can appear. |
+| 🎞️ | **Scanner filters** | 256-entry LUTs for `Natural` and `CamScanner Crisp` in a single linear ImageData pass. |
+| 📚 | **50-page streaming export** | One reusable `OffscreenCanvas` in a Web Worker; per-page JPEG → `jsPDF`, progress events, cancel support, flat memory. |
+| 🔤 | **Custom Font Studio** | Print a calibration grid, fill it with a dark pen, photograph it, and compile a real `.otf` with correct baselines and descenders. |
+| 🎲 | **Deterministic** | One seed controls the whole document. Same text + same seed = same PDF, page for page. |
+| 💾 | **Local storage** | Sheets, fonts and drafts live in IndexedDB. Zero network calls at runtime. |
+| 🖥️ | **Desktop ready** | Tauri 2 configuration, native Save As dialog and release profile included. |
+
+## Quick start
+
+**Requirements:** Node.js 20+ and npm.
+
+```bash
+npm install
+npm run dev
+```
+
+Open <http://localhost:5173>. The app seeds its built-in sheets on first launch.
+
+Build and preview the production bundle:
+
+```bash
+npm run build
+npm run preview
+```
+
+## Usage
+
+1. **Pick a sheet** — start with *Classic College Ruled*, or calibrate/upload your own.
+2. **Write** — paste or type an assignment. Headings, paragraphs, lists and margin tags such as `Q.1` / `Ans:` are parsed automatically.
+3. **Tune the realism drawer** — pen type, inks, font scale, messiness, baseline drift, scratch-outs, camera variance, scanner filter, seed.
+4. **Export PDF** — watch per-page progress, then save through the browser or the native desktop dialog.
+5. **Optional: Font Studio** — download the printable grid, fill it, upload a photo, preview every traced glyph and save the `.otf`.
+
+## How it works
+
+### Document → PDF
+
+```mermaid
+flowchart LR
+    A[Markdown / plain text] --> B[Parser + wrapping]
+    B --> C[Page layout]
+    C --> D[Ink + paper composite]
+    D --> E[Camera variance + 256-entry LUT]
+    E --> F[JPEG encode]
+    F --> G[jsPDF]
+    G --> H[Worker stream / main-thread fallback]
+    H --> I[PDF download or native Save As]
+```
+
+The **Composite-First Rule** is the core constraint: text is laid out on the sheet once, then the finished page is transformed. Camera tilt can never move handwriting off its ruled line.
+
+### Custom font pipeline
+
+```mermaid
+flowchart LR
+    A[Printable grid PDF] --> B[Filled grid photo]
+    B --> C[scanic flatten]
+    C --> D[Cell inset + Otsu + dust removal]
+    D --> E[imagetracerjs]
+    E --> F[opentype.js .otf]
+```
+
+Each cell is normalized against its own **dashed baseline**, so `g`, `p`, `y`, `j`, `q` and commas descend naturally below `y = 0`, while capitals sit in the cap-height zone. Font metrics: `unitsPerEm 1000`, `ascender 800`, `descender -200`.
+
+### Project layout
+
+```text
+handwrite-studio/
+├── src/
+│   ├── engine/        # sheets, calibration, parser, glyphs, ink, scanner, PDF, font forge
+│   ├── ui/            # Workspace, CalibrationModal, FontStudioModal
+│   ├── workers/       # streaming PDF export worker
+│   ├── storage/       # IndexedDB + browser/native file saving
+│   ├── style.css
+│   └── main.ts
+├── public/fonts/      # bundled handwriting font
+├── scripts/           # synthetic line-detector checks
+├── src-tauri/         # Tauri 2 desktop shell
+├── docs/              # README screenshot
+├── PRD.md
+├── BRIEF.md
+└── vite.config.ts
+```
+
+## Benchmarks
+
+Measured on an Intel i5-13420H / 16 GB RAM in headless Chrome with software rasterization. A GPU-backed desktop WebView should be faster; treat these as a conservative baseline.
+
+### 50-page export
+
+| Metric | Worker export | Main-thread fallback |
+|---|---:|---:|
+| Pages exported | **50** | 50 |
+| PDF size | **14.43 MB** | 14.43 MB |
+| Average per page (steady) | **418 ms** | **348 ms** |
+| First page (includes font + jsPDF load) | 705 ms | 493 ms |
+| Main-thread JS heap across pages | **11.93 → 11.94 MB (flat)** | peak **48.46 MB** |
+| Progress events | 50 | 50 |
+| PDF header / page objects | `%PDF-1.3` / 50 | `%PDF-1.3` / 50 |
+
+Per-page breakdown at 1240 × 1754: composite render **27–58 ms**, camera variance + LUT **218–260 ms**, JPEG encode **51–84 ms**. The PRD target is **< 100 ms/page**; software rasterization misses it, dominated by the full-canvas camera/LUT pass.
+
+### Bundle budget
+
+| Asset | Raw | Gzip |
+|---|---:|---:|
+| Initial entry `index-*.js` | 83.98 kB | **26.18 kB** |
+| CSS | 20.63 kB | 5.06 kB |
+| PDF export worker shell | 41.33 kB | 14.45 kB |
+| `jspdf` (lazy) | 398.53 kB | 129.45 kB |
+| `opentype.js` (lazy) | 236.49 kB | 67.67 kB |
+| `scanic` (lazy) | 106.02 kB | 42.49 kB |
+| Font Studio (lazy) | 14.46 kB | 5.51 kB |
+
+Initial boot stays under the 100 kB gzip budget; heavy engines are dynamically imported.
+
+## Desktop (Tauri)
+
+The Tauri 2 shell is configured to serve `dist/`, with a 1280 × 820 window (minimum 900 × 640), native **Save As** support and a size-optimized release profile (`lto`, `codegen-units = 1`, `panic = "abort"`, `strip`, `opt-level = "s"`).
+
+Rust/Cargo is required to produce the installer:
+
+```bat
+npm.cmd install -D @tauri-apps/cli
+npm.cmd run tauri build
+```
+
+Artifacts land in `src-tauri/target/release/`:
+
+- `handwrite-studio.exe`
+- `bundle/msi/*.msi`
+- `bundle/nsis/*-setup.exe`
+
+In the browser, Export PDF falls back to a normal Blob download. Inside Tauri it opens the OS Save As dialog and writes the PDF directly. See [`src-tauri/README.md`](src-tauri/README.md).
+
+## Scripts
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the Vite dev server |
+| `npm run build` | Type-check-free production build into `dist/` |
+| `npm run preview` | Serve the production build |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run test:detector` | 16 synthetic ruled-line / margin detector assertions |
+| `npm run tauri` | Tauri CLI (after `@tauri-apps/cli` is installed) |
+
+## Constraints & limitations
+
+- **No network at runtime.** Sheets, fonts and drafts stay in IndexedDB.
+- **Deterministic only.** `Math.random()` is banned in the rendering pipeline; all variation comes from seeded PRNGs.
+- **No rich-text editor, diagrams, sketch slots, cloud sync or telemetry.**
+- **GSUB alternates are not emitted yet.** Multi-variant cells are traced and aligned, but the compiler selects the first inked variant rather than registering OpenType alternates.
+- **Headless timing caveat.** The 50-page benchmark above is CPU-rasterized; real GPU numbers will differ.
+- **Installer size is unverified here.** The Tauri release profile targets < 20 MB, but the `.exe`/`.msi` was not built on this machine because Rust is not installed.
+
+## Privacy
+
+No accounts. No analytics. No external requests after the app loads. Everything you type, photograph or generate remains on your device.
