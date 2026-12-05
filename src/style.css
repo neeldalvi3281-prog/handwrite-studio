@@ -1324,6 +1324,19 @@ select {
   color: var(--muted);
 }
 
+.studio-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.studio-zoom .button {
+  min-width: 34px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 .studio-sheet-info {
   display: flex;
   flex-direction: column;
@@ -1357,6 +1370,16 @@ select {
   position: relative;
   flex: 1;
   min-height: 160px;
+  overflow: auto;
+  cursor: default;
+}
+
+.studio-stage[data-zoomed='true'] {
+  cursor: grab;
+}
+
+.studio-stage[data-zoomed='true']:active {
+  cursor: grabbing;
 }
 
 .studio-canvas {

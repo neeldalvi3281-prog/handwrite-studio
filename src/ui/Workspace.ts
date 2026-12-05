@@ -55,7 +55,7 @@ Q.2 Give two situations where a multithreaded design beats running several proce
 Ans: Threads share the connection pool and document buffers without copying them, so a threaded server avoids the per-request memory cost of forking. In the editor case, the indexing worker can read the same in-memory document as the UI and report progress through a shared queue, which keeps **typing latency low** without any inter-process serialisation.
 `;
 
-type ZoomMode = 'fit' | 'actual';
+type ZoomLevel = 0 | 1 | 2 | 3; // 0 = fit-to-stage, otherwise a scale factor
 
 /* Lazily-loaded rendering pipeline + opentype.js, kept out of the boot bundle. */
 
@@ -218,6 +218,8 @@ export class Workspace {
   private readonly prevButton: HTMLButtonElement;
   private readonly nextButton: HTMLButtonElement;
   private readonly zoomButton: HTMLButtonElement;
+  private readonly zoomOutButton: HTMLButtonElement;
+  private readonly zoomInButton: HTMLButtonElement;
 
   private readonly drawer: HTMLDivElement;
   private readonly drawerToggle: HTMLButtonElement;
@@ -259,7 +261,7 @@ export class Workspace {
 
   private pageIndex = 0;
   private pageCount = 1;
-  private zoom: ZoomMode = 'fit';
+  private zoomLevel: ZoomLevel = 0;
   private pageCanvas: HTMLCanvasElement | null = null;
   private displayedCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
 
@@ -314,7 +316,11 @@ export class Workspace {
             <button type="button" class="button button-ghost button-small" data-prev aria-label="Previous page">‹ Prev</button>
             <span class="studio-page-label" data-page-label>Page 1 of 1</span>
             <button type="button" class="button button-ghost button-small" data-next aria-label="Next page">Next ›</button>
-            <button type="button" class="button button-ghost button-small" data-zoom aria-label="Toggle preview zoom">Fit</button>
+            <div class="studio-zoom" role="group" aria-label="Preview zoom">
+              <button type="button" class="button button-ghost button-small" data-zoom-out aria-label="Zoom out">−</button>
+              <button type="button" class="button button-ghost button-small" data-zoom aria-label="Reset preview zoom">Fit</button>
+              <button type="button" class="button button-ghost button-small" data-zoom-in aria-label="Zoom in">+</button>
+            </div>
           </div>
         </header>
 
@@ -441,6 +447,8 @@ export class Workspace {
     this.prevButton = query<HTMLButtonElement>(root, '[data-prev]');
     this.nextButton = query<HTMLButtonElement>(root, '[data-next]');
     this.zoomButton = query<HTMLButtonElement>(root, '[data-zoom]');
+    this.zoomOutButton = query<HTMLButtonElement>(root, '[data-zoom-out]');
+    this.zoomInButton = query<HTMLButtonElement>(root, '[data-zoom-in]');
 
     this.drawer = query<HTMLDivElement>(root, '[data-drawer]');
     this.drawerToggle = query<HTMLButtonElement>(root, '[data-drawer-toggle]');
@@ -845,6 +853,7 @@ export class Workspace {
       if (this.pageIndex > 0) {
         this.pageIndex -= 1;
         this.updatePager();
+        if (this.stage) this.stage.scrollTo(0, 0);
         this.scheduleRender();
       }
     });
@@ -852,14 +861,67 @@ export class Workspace {
       if (this.pageIndex < this.pageCount - 1) {
         this.pageIndex += 1;
         this.updatePager();
+        if (this.stage) this.stage.scrollTo(0, 0);
         this.scheduleRender();
       }
     });
-    this.zoomButton.addEventListener('click', () => {
-      this.zoom = this.zoom === 'fit' ? 'actual' : 'fit';
+    const stepZoom = (delta: number): void => {
+      const next = Math.min(3, Math.max(0, this.zoomLevel + delta));
+      if (next === this.zoomLevel) return;
+      this.zoomLevel = next as ZoomLevel;
       this.updateZoomButton();
+      if (this.stage) this.stage.scrollTo(0, 0);
+      this.scheduleDraw();
+    };
+    this.zoomButton.addEventListener('click', () => {
+      this.zoomLevel = 0;
+      this.updateZoomButton();
+      if (this.stage) this.stage.scrollTo(0, 0);
       this.scheduleDraw();
     });
+    this.zoomInButton.addEventListener('click', () => stepZoom(1));
+    this.zoomOutButton.addEventListener('click', () => stepZoom(-1));
+
+    // Drag-to-pan on the stage when zoomed in.
+    let panning = false;
+    let startX = 0;
+    let startY = 0;
+    let startScrollLeft = 0;
+    let startScrollTop = 0;
+    this.stage.addEventListener('mousedown', (event) => {
+      if (this.zoomLevel === 0) return;
+      if (event.button !== 0) return;
+      panning = true;
+      startX = event.clientX;
+      startY = event.clientY;
+      startScrollLeft = this.stage.scrollLeft;
+      startScrollTop = this.stage.scrollTop;
+      this.stage.style.cursor = 'grabbing';
+      event.preventDefault();
+    });
+    window.addEventListener('mousemove', (event) => {
+      if (!panning) return;
+      this.stage.scrollLeft = startScrollLeft - (event.clientX - startX);
+      this.stage.scrollTop = startScrollTop - (event.clientY - startY);
+    });
+    const endPan = (): void => {
+      if (!panning) return;
+      panning = false;
+      this.stage.style.cursor = '';
+    };
+    window.addEventListener('mouseup', endPan);
+    window.addEventListener('mouseleave', endPan);
+
+    // Ctrl/Cmd + wheel zooms in/out.
+    this.stage.addEventListener(
+      'wheel',
+      (event) => {
+        if (!(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        stepZoom(event.deltaY < 0 ? 1 : -1);
+      },
+      { passive: false },
+    );
 
     this.drawerToggle.addEventListener('click', () => {
       const open = this.drawer.dataset.open !== 'true';
@@ -1174,9 +1236,10 @@ export class Workspace {
       return;
     }
 
-    const actual = this.zoom === 'actual';
-    const cssWidth = actual ? pageCanvas.width : stageWidth;
-    const cssHeight = actual ? pageCanvas.height : stageHeight;
+    const fit = this.zoomLevel === 0;
+    const scale = fit ? 1 : this.zoomLevel;
+    const cssWidth = fit ? stageWidth : Math.round(pageCanvas.width * scale);
+    const cssHeight = fit ? stageHeight : Math.round(pageCanvas.height * scale);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
     const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
@@ -1193,9 +1256,7 @@ export class Workspace {
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
     let rect: { x: number; y: number; width: number; height: number };
-    if (actual) {
-      rect = { x: 0, y: 0, width: cssWidth, height: cssHeight };
-    } else {
+    if (fit) {
       const padding = clamp(Math.round(Math.min(cssWidth, cssHeight) * 0.045), 14, 44);
       const contained = containRect(
         pageCanvas.width,
@@ -1209,6 +1270,8 @@ export class Workspace {
         width: contained.width,
         height: contained.height,
       };
+    } else {
+      rect = { x: 0, y: 0, width: cssWidth, height: cssHeight };
     }
 
     ctx.save();
@@ -1253,10 +1316,16 @@ export class Workspace {
   }
 
   private updateZoomButton(): void {
-    this.zoomButton.textContent = this.zoom === 'fit' ? 'Fit' : '100%';
+    const label = this.zoomLevel === 0 ? 'Fit' : `${this.zoomLevel}×`;
+    this.zoomButton.textContent = label;
     this.zoomButton.title =
-      this.zoom === 'fit' ? 'Switch to 1:1 pixels' : 'Fit the page to the panel';
-    this.zoomButton.setAttribute('aria-pressed', String(this.zoom === 'actual'));
+      this.zoomLevel === 0
+        ? 'Reset to fit-to-panel'
+        : 'Reset to fit-to-panel';
+    this.zoomButton.setAttribute('aria-pressed', String(this.zoomLevel !== 0));
+    this.zoomOutButton.disabled = this.zoomLevel === 0;
+    this.zoomInButton.disabled = this.zoomLevel >= 3;
+    this.stage.dataset.zoomed = this.zoomLevel === 0 ? 'false' : 'true';
   }
 
   private showEmpty(title: string, message: string): void {
