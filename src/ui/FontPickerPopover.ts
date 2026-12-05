@@ -261,8 +261,55 @@ export class FontPickerPopover {
       signal,
     });
     document.addEventListener('keydown', this.handleDocKeyDown, { signal });
+    // Keep the popover on-screen: clamp its height to the available viewport
+    // space below the trigger, flipping upward when there is more room above.
+    window.addEventListener('resize', this.handleDocResize, { signal });
+    window.addEventListener('scroll', this.handleDocResize, { capture: true, signal });
+    this.clampPanel();
     this.searchInput.focus();
   }
+
+  private clampPanel(): void {
+    if (this.destroyed || this.panel.hidden) return;
+    const triggerRect = this.trigger.getBoundingClientRect();
+    const viewportHeight =
+      window.visualViewport?.height ?? window.innerHeight;
+    const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
+    const margin = 8;
+    const minHeight = 160;
+    const spaceBelow = viewportHeight - triggerRect.bottom - margin;
+    const spaceAbove = triggerRect.top - margin;
+
+    // Prefer opening downward; flip upward only when there is materially more
+    // room above than below.
+    let maxHeight: number;
+    if (spaceBelow >= minHeight || spaceBelow >= spaceAbove) {
+      this.panel.style.top = '';
+      this.panel.style.bottom = 'auto';
+      maxHeight = Math.max(minHeight, Math.min(spaceBelow, 540));
+    } else {
+      this.panel.style.top = 'auto';
+      this.panel.style.bottom = `calc(100% + ${margin}px)`;
+      maxHeight = Math.max(minHeight, Math.min(spaceAbove, 540));
+    }
+    this.panel.style.maxHeight = `${maxHeight}px`;
+    this.panel.style.overflowY = 'auto';
+
+    // Keep the right edge inside the viewport when possible.
+    const panelWidth = this.panel.offsetWidth || 440;
+    const rightEdge = triggerRect.left + panelWidth;
+    if (rightEdge > viewportWidth - margin) {
+      this.panel.style.left = 'auto';
+      this.panel.style.right = '0';
+    } else {
+      this.panel.style.left = '0';
+      this.panel.style.right = 'auto';
+    }
+  }
+
+  private readonly handleDocResize = (): void => {
+    if (this.isOpen) this.clampPanel();
+  };
 
   private closePanel(restoreFocus: boolean): void {
     if (!this.isOpen) return;
@@ -272,6 +319,13 @@ export class FontPickerPopover {
     this.trigger.setAttribute('aria-expanded', 'false');
     this.openAbort?.abort();
     this.openAbort = null;
+    // Drop the viewport-clamp inline styles so the next open re-measures.
+    this.panel.style.maxHeight = '';
+    this.panel.style.overflowY = '';
+    this.panel.style.top = '';
+    this.panel.style.bottom = '';
+    this.panel.style.left = '';
+    this.panel.style.right = '';
     if (restoreFocus && this.trigger.isConnected) {
       this.trigger.focus();
     }

@@ -1647,6 +1647,7 @@ select {
   border: 1px solid #2a3242;
   background: linear-gradient(180deg, #171c26, #10141b);
   box-shadow: var(--shadow-lg);
+  overflow-y: auto; /* fallback scroll if the grid/footer overflow the clamped height */
   overscroll-behavior: contain;
   animation: font-picker-in 0.14s ease-out;
 }
@@ -1842,8 +1843,11 @@ select {
 }
 
 .font-picker-footer {
+  position: sticky;
+  bottom: 0;
   padding-top: 10px;
   border-top: 1px solid var(--line-soft);
+  background: linear-gradient(180deg, rgba(16, 20, 27, 0.85), #10141b);
 }
 
 .font-picker-upload {
