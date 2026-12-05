@@ -8,7 +8,13 @@ import type {
 } from '../types';
 import { DEFAULT_REALISM_CONFIG } from '../types';
 import { clamp, containRect } from '../engine/canvas';
+import {
+  FONT_CATALOG,
+  getCatalogFont,
+  loadCatalogFontBuffer,
+} from '../engine/fontCatalog';
 import { listFonts, saveFont } from '../storage/db';
+import { FontPickerPopover, type FontPickerItem } from './FontPickerPopover';
 import type { LayoutDocumentInput } from '../engine/parser';
 import type { RenderPageInput } from '../engine/inkCompositor';
 
@@ -24,19 +30,20 @@ import type { RenderPageInput } from '../engine/inkCompositor';
  */
 
 const BUILT_IN_FONT_ID = 'font_kalam_regular';
-const BUILT_IN_FONT_NAME = 'Kalam Regular';
 const BUILT_IN_FONT_URL = '/fonts/default-handwriting.ttf';
 const REDRAW_DELAY_MS = 120;
 
 const SAMPLE_ASSIGNMENT = `# Operating Systems — Assignment 3
 
-Q.1 Explain the difference between a process and a thread, and describe what happens during a context switch.
+Q.1 Explain the difference between a **process** and a **thread**, and describe what happens during a context switch.
 
-- A process owns an isolated virtual address space; threads share that space with their siblings.
+**Main points:**
+
+- A **process** owns an isolated virtual address space; threads **share that space** with their siblings.
 - A thread keeps a private program counter, stack and register set, so switching threads inside one process avoids changing page tables.
-- A context switch saves the outgoing task's registers and restores the incoming task's saved state.
+- A **context switch** saves the outgoing task's registers and restores the incoming task's saved state.
 
-Ans: A process is the unit of resource ownership, while a thread is the unit of CPU scheduling. Each process receives its own address space, open file table and signal handlers, so a fault in one process cannot corrupt another. Threads inside the same process share those resources but keep private execution state, which makes them cheaper to create, synchronise and switch between.
+Ans: A process is the unit of **resource ownership**, while a thread is the unit of **CPU scheduling**. Each process receives its own address space, open file table and signal handlers, so a fault in one process cannot corrupt another. Threads inside the same process share those resources but keep private execution state, which makes them **cheaper to create, synchronise and switch between**.
 
 When the scheduler preempts the running task, the kernel stores its general-purpose registers, stack pointer and program counter in the task control block. If the next task belongs to a different process, the memory management unit is pointed at the new page table and the translation lookaside buffer is flushed or tagged. The restored task then continues from the instruction after the one that was interrupted, so user code never observes the handover.
 
@@ -45,7 +52,7 @@ Q.2 Give two situations where a multithreaded design beats running several proce
 - A web server that keeps thousands of short-lived connections alive at once.
 - A desktop editor that indexes files in the background while the interface stays responsive.
 
-Ans: Threads share the connection pool and document buffers without copying them, so a threaded server avoids the per-request memory cost of forking. In the editor case, the indexing worker can read the same in-memory document as the UI and report progress through a shared queue, which keeps typing latency low without any inter-process serialisation.
+Ans: Threads share the connection pool and document buffers without copying them, so a threaded server avoids the per-request memory cost of forking. In the editor case, the indexing worker can read the same in-memory document as the UI and report progress through a shared queue, which keeps **typing latency low** without any inter-process serialisation.
 `;
 
 type ZoomMode = 'fit' | 'actual';
@@ -195,8 +202,7 @@ export class Workspace {
 
   private readonly textarea: HTMLTextAreaElement;
   private readonly insertButtons: HTMLButtonElement[];
-  private readonly fontSelect: HTMLSelectElement;
-  private readonly fontFileInput: HTMLInputElement;
+  private readonly fontPickerHost: HTMLDivElement;
   private readonly fontHint: HTMLParagraphElement;
 
   private readonly canvas: HTMLCanvasElement;
@@ -247,6 +253,8 @@ export class Workspace {
   private fonts: SavedFontProfile[] = [];
   private font: Font | null = null;
   private readonly parsedFonts = new Map<string, Font>();
+  private readonly catalogBuffers = new Map<string, ArrayBuffer>();
+  private fontPicker: FontPickerPopover | null = null;
   private fontError = false;
 
   private pageIndex = 0;
@@ -282,19 +290,16 @@ export class Workspace {
           <button type="button" class="button button-ghost button-small" data-insert="q">+ Q.1</button>
           <button type="button" class="button button-ghost button-small" data-insert="ans">+ Ans:</button>
           <button type="button" class="button button-ghost button-small" data-insert="heading">+ Heading</button>
+          <button type="button" class="button button-ghost button-small editor-bold-btn" data-bold aria-label="Bold (Ctrl+B)" title="Bold (Ctrl+B)"><strong>B</strong></button>
         </div>
 
         <textarea class="studio-textarea" data-text spellcheck="false" aria-label="Assignment text"></textarea>
 
         <div class="studio-font-row">
           <div class="studio-font-select">
-            <label class="studio-control-label" for="studio-font">Handwriting font</label>
-            <div class="select-wrap">
-              <select id="studio-font" data-font aria-label="Handwriting font"></select>
-            </div>
+            <span class="studio-control-label">Handwriting font</span>
+            <div data-font-picker></div>
           </div>
-          <button type="button" class="button button-ghost button-small" data-font-load>Load Font (.ttf/.otf)</button>
-          <input type="file" accept=".ttf,.otf,font/ttf,font/otf" data-font-file hidden />
         </div>
         <p class="studio-font-hint" data-font-hint aria-live="polite">Loading handwriting font…</p>
       </section>
@@ -416,8 +421,7 @@ export class Workspace {
 
     this.textarea = query<HTMLTextAreaElement>(root, '[data-text]');
     this.insertButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-insert]'));
-    this.fontSelect = query<HTMLSelectElement>(root, '[data-font]');
-    this.fontFileInput = query<HTMLInputElement>(root, '[data-font-file]');
+    this.fontPickerHost = query<HTMLDivElement>(root, '[data-font-picker]');
     this.fontHint = query<HTMLParagraphElement>(root, '[data-font-hint]');
 
     this.canvas = query<HTMLCanvasElement>(root, '[data-canvas]');
@@ -461,6 +465,19 @@ export class Workspace {
     this.rerollButton = query<HTMLButtonElement>(root, '[data-reroll]');
 
     this.textarea.value = this.text;
+
+    this.fontPicker = new FontPickerPopover({
+      host: this.fontPickerHost,
+      items: [],
+      activeId: this.activeFontId,
+      inkHex: this.realism.primaryInkHex,
+      onSelect: (id) => this.handleFontChange(id),
+      onLoadFile: (file) => {
+        void this.handleFontFile(file);
+      },
+      onError: (message) => this.status(message, 'error'),
+    });
+
     this.syncRealismUi();
     this.updateSheetHeader();
     this.updatePager();
@@ -545,6 +562,8 @@ export class Workspace {
     }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.fontPicker?.destroy();
+    this.fontPicker = null;
     this.bitmap?.close();
     this.bitmap = null;
     this.pageCanvas = null;
@@ -558,7 +577,6 @@ export class Workspace {
   /* ----------------------------------------------------------------------- */
 
   private async initializeFonts(): Promise<void> {
-    let builtIn: SavedFontProfile | null = null;
     try {
       const response = await fetch(BUILT_IN_FONT_URL);
       if (!response.ok) {
@@ -566,16 +584,10 @@ export class Workspace {
       }
       const buffer = await response.arrayBuffer();
       const { parse } = await loadOpentype();
-      const parsed = parse(buffer);
-      builtIn = {
-        id: BUILT_IN_FONT_ID,
-        name: BUILT_IN_FONT_NAME,
-        fontBuffer: buffer,
-        isBuiltIn: true,
-      };
-      this.parsedFonts.set(BUILT_IN_FONT_ID, parsed);
+      this.parsedFonts.set(BUILT_IN_FONT_ID, parse(buffer));
+      this.catalogBuffers.set(BUILT_IN_FONT_ID, buffer);
     } catch {
-      builtIn = null;
+      // loadFontById retries the catalog fetch if the default face is missing.
     }
 
     let stored: SavedFontProfile[] = [];
@@ -588,38 +600,95 @@ export class Workspace {
       return;
     }
 
-    const storedBuiltIn = stored.find((profile) => profile.id === BUILT_IN_FONT_ID) ?? null;
-    const activeBuiltIn = builtIn ?? storedBuiltIn;
-    const custom = stored.filter((profile) => profile.id !== BUILT_IN_FONT_ID);
-    this.fonts = activeBuiltIn
-      ? [activeBuiltIn, ...sortFontProfiles(custom)]
-      : sortFontProfiles(custom);
+    this.fonts = sortFontProfiles(
+      stored.filter((profile) => profile.id !== BUILT_IN_FONT_ID),
+    );
+    this.syncFontPicker();
 
-    if (this.fonts.length === 0) {
-      this.fontError = true;
-      this.renderFontOptions();
-      this.updateFontHint();
+    const preferredId = this.resolvePreferredFontId(this.activeFontId);
+    this.activeFontId = preferredId;
+    this.fontPicker?.setActive(preferredId);
+
+    const loaded = await this.loadFontById(preferredId);
+    this.fontError = !loaded;
+    this.updateFontHint();
+    if (!loaded) {
       this.status(
-        'No handwriting font could be loaded. Upload a .ttf or .otf file to continue.',
+        'No handwriting font could be loaded. Pick another font or upload a .ttf/.otf file.',
         'error',
       );
-      this.renderNow();
-      return;
+    }
+    this.emitDraft();
+    this.renderNow();
+  }
+
+  private resolvePreferredFontId(id: string): string {
+    if (id === BUILT_IN_FONT_ID) {
+      return id;
+    }
+    if (this.fonts.some((profile) => profile.id === id)) {
+      return id;
+    }
+    if (getCatalogFont(id)) {
+      return id;
+    }
+    return BUILT_IN_FONT_ID;
+  }
+
+  private syncFontPicker(): void {
+    const items: FontPickerItem[] = FONT_CATALOG.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      category: entry.category,
+      cssFamily: entry.cssFamily,
+      url: entry.url,
+      isDefault: entry.isDefault,
+      isCustom: false,
+    }));
+    for (const profile of this.fonts) {
+      items.push({
+        id: profile.id,
+        name: profile.name,
+        category: 'neat',
+        cssFamily: `HS Custom ${profile.id}`,
+        buffer: profile.fontBuffer,
+        isCustom: true,
+      });
+    }
+    this.fontPicker?.setItems(items);
+    this.fontPicker?.setActive(this.activeFontId);
+  }
+
+  private async loadFontById(id: string): Promise<boolean> {
+    const cached = this.parsedFonts.get(id);
+    if (cached) {
+      this.font = cached;
+      return true;
     }
 
-    const preferred =
-      this.fonts.find((profile) => profile.id === this.activeFontId) ?? this.fonts[0];
-    const changed = preferred.id !== this.activeFontId;
-    this.activeFontId = preferred.id;
-    this.renderFontOptions();
-    if (!(await this.loadFontProfile(preferred))) {
-      this.fontError = true;
+    const profile = this.fonts.find((entry) => entry.id === id);
+    if (profile) {
+      return this.loadFontProfile(profile);
     }
-    this.updateFontHint();
-    if (changed) {
-      this.emitDraft();
+
+    const entry = getCatalogFont(id);
+    if (!entry) {
+      return false;
     }
-    this.renderNow();
+
+    try {
+      const buffer = await loadCatalogFontBuffer(id);
+      const { parse } = await loadOpentype();
+      const parsed = parse(buffer);
+      this.catalogBuffers.set(id, buffer);
+      this.parsedFonts.set(id, parsed);
+      this.font = parsed;
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.status(`Could not load the font "${entry.name}": ${message}`, 'error');
+      return false;
+    }
   }
 
   private async loadFontProfile(profile: SavedFontProfile): Promise<boolean> {
@@ -645,15 +714,12 @@ export class Workspace {
     if (fontId === this.activeFontId) {
       return;
     }
-    const profile = this.fonts.find((entry) => entry.id === fontId);
-    if (!profile) {
-      return;
+    const loaded = await this.loadFontById(fontId);
+    if (!loaded) {
+      throw new Error('That handwriting font could not be loaded.');
     }
-    if (!(await this.loadFontProfile(profile))) {
-      this.renderFontOptions();
-      return;
-    }
-    this.activeFontId = profile.id;
+    this.activeFontId = fontId;
+    this.fontPicker?.setActive(fontId);
     this.updateFontHint();
     this.emitDraft();
     this.renderNow();
@@ -689,9 +755,7 @@ export class Workspace {
       } else {
         this.fonts.push(profile);
       }
-      const builtIns = this.fonts.filter((entry) => entry.isBuiltIn);
-      const custom = sortFontProfiles(this.fonts.filter((entry) => !entry.isBuiltIn));
-      this.fonts = [...builtIns, ...custom];
+      this.fonts = sortFontProfiles(this.fonts);
       this.parsedFonts.set(id, parsed);
 
       let persisted = true;
@@ -706,7 +770,7 @@ export class Workspace {
 
       this.activeFontId = id;
       this.font = parsed;
-      this.renderFontOptions();
+      this.syncFontPicker();
       this.updateFontHint();
       this.status(
         persisted
@@ -722,33 +786,22 @@ export class Workspace {
     }
   }
 
-  private renderFontOptions(): void {
-    this.fontSelect.replaceChildren();
-    for (const profile of this.fonts) {
-      const option = document.createElement('option');
-      option.value = profile.id;
-      option.textContent = profile.isBuiltIn
-        ? `${profile.name} (built-in)`
-        : profile.name;
-      this.fontSelect.append(option);
-    }
-    this.fontSelect.disabled = this.fonts.length === 0;
-    if (this.fonts.some((profile) => profile.id === this.activeFontId)) {
-      this.fontSelect.value = this.activeFontId;
-    }
-  }
-
   private updateFontHint(): void {
+    const catalogEntry = getCatalogFont(this.activeFontId);
     const profile = this.fonts.find((entry) => entry.id === this.activeFontId);
-    if (!profile) {
-      this.fontHint.textContent = this.fontError
-        ? 'No handwriting font loaded.'
-        : 'Loading handwriting font…';
+    if (catalogEntry) {
+      this.fontHint.textContent = catalogEntry.isDefault
+        ? 'Built-in Kalam Regular — no download required.'
+        : `Catalog font · ${catalogEntry.name} — downloaded once and cached.`;
       return;
     }
-    this.fontHint.textContent = profile.isBuiltIn
-      ? 'Built-in Kalam Regular — no download required.'
-      : `Custom font · ${profile.name}`;
+    if (profile) {
+      this.fontHint.textContent = `Custom font · ${profile.name}`;
+      return;
+    }
+    this.fontHint.textContent = this.fontError
+      ? 'No handwriting font loaded.'
+      : 'Loading handwriting font…';
   }
 
   /* ----------------------------------------------------------------------- */
@@ -775,17 +828,16 @@ export class Workspace {
       });
     }
 
-    this.fontSelect.addEventListener('change', () => {
-      void this.handleFontChange(this.fontSelect.value);
-    });
-
-    const loadFontButton = query<HTMLButtonElement>(this.host, '[data-font-load]');
-    loadFontButton.addEventListener('click', () => this.fontFileInput.click());
-    this.fontFileInput.addEventListener('change', () => {
-      const file = this.fontFileInput.files?.[0];
-      this.fontFileInput.value = '';
-      if (file) {
-        void this.handleFontFile(file);
+    const boldButton = query<HTMLButtonElement>(this.host, '[data-bold]');
+    boldButton.addEventListener('click', () => this.applyBold());
+    this.textarea.addEventListener('keydown', (event) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'b'
+      ) {
+        event.preventDefault();
+        this.applyBold();
       }
     });
 
@@ -884,6 +936,37 @@ export class Workspace {
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  /** Wraps/unwraps the selection in `**…**`, or inserts a bold placeholder. */
+  private applyBold(): void {
+    const textarea = this.textarea;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const value = textarea.value;
+    const selected = value.slice(start, end);
+
+    if (selected.length === 0) {
+      const placeholder = 'bold text';
+      textarea.setRangeText(`**${placeholder}**`, start, end, 'end');
+      textarea.setSelectionRange(start + 2, start + 2 + placeholder.length);
+    } else if (selected.length >= 4 && selected.startsWith('**') && selected.endsWith('**')) {
+      const inner = selected.slice(2, -2);
+      textarea.setRangeText(inner, start, end, 'end');
+      textarea.setSelectionRange(start, start + inner.length);
+    } else if (
+      value.slice(start - 2, start) === '**' &&
+      value.slice(end, end + 2) === '**'
+    ) {
+      textarea.setRangeText(selected, start - 2, end + 2, 'end');
+      textarea.setSelectionRange(start - 2, start - 2 + selected.length);
+    } else {
+      textarea.setRangeText(`**${selected}**`, start, end, 'end');
+      textarea.setSelectionRange(start + 2, end + 2);
+    }
+
+    textarea.focus();
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   /* ----------------------------------------------------------------------- */
   /* Realism                                                                 */
   /* ----------------------------------------------------------------------- */
@@ -907,6 +990,7 @@ export class Workspace {
     this.headingInk.value = realism.headingInkHex;
     this.primaryInkValue.textContent = realism.primaryInkHex;
     this.headingInkValue.textContent = realism.headingInkHex;
+    this.fontPicker?.setInkColor(realism.primaryInkHex);
     this.scaleRange.value = realism.fontScale.toFixed(2);
     this.scaleValue.textContent = `${realism.fontScale.toFixed(2)}×`;
     this.messRange.value = String(Math.round(realism.glyphPerturbStrength * 100));
@@ -1199,14 +1283,7 @@ export class Workspace {
       realism: this.realism,
       font: this.font,
     });
-    const profile = this.fonts.find((f) => f.id === this.activeFontId);
-    let fontBuffer: ArrayBuffer;
-    if (profile) {
-      fontBuffer = profile.fontBuffer.slice(0);
-    } else {
-      const res = await fetch(BUILT_IN_FONT_URL);
-      fontBuffer = await res.arrayBuffer();
-    }
+    const fontBuffer = await this.resolveActiveFontBuffer();
     const sheetBitmap = await createImageBitmap(template.imageBlob);
     const { exportPdf } = await import('../engine/pdfExporter');
     return exportPdf(
@@ -1215,9 +1292,30 @@ export class Workspace {
     );
   }
 
+  /** Buffer for the active font: catalog cache, custom profile or fallback. */
+  private async resolveActiveFontBuffer(): Promise<ArrayBuffer> {
+    const cached = this.catalogBuffers.get(this.activeFontId);
+    if (cached) {
+      return cached.slice(0);
+    }
+    const profile = this.fonts.find((entry) => entry.id === this.activeFontId);
+    if (profile) {
+      return profile.fontBuffer.slice(0);
+    }
+    if (getCatalogFont(this.activeFontId)) {
+      return loadCatalogFontBuffer(this.activeFontId);
+    }
+    const response = await fetch(BUILT_IN_FONT_URL);
+    return response.arrayBuffer();
+  }
+
   async refreshFonts(selectId?: string): Promise<void> {
     await this.initializeFonts();
-    if (selectId && this.fonts.some((f) => f.id === selectId)) {
+    if (
+      selectId &&
+      (this.fonts.some((profile) => profile.id === selectId) ||
+        getCatalogFont(selectId))
+    ) {
       await this.handleFontChange(selectId);
     }
   }

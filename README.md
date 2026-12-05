@@ -40,8 +40,25 @@ Everything runs in the browser or a Tauri desktop shell. No accounts, no uploads
 | 📚 | **50-page streaming export** | One reusable `OffscreenCanvas` in a Web Worker; per-page JPEG → `jsPDF`, progress events, cancel support, flat memory. |
 | 🔤 | **Custom Font Studio** | Print a calibration grid, fill it with a dark pen, photograph it, and compile a real `.otf` with correct baselines and descenders. |
 | 🎲 | **Deterministic** | One seed controls the whole document. Same text + same seed = same PDF, page for page. |
-| 💾 | **Local storage** | Sheets, fonts and drafts live in IndexedDB. Zero network calls at runtime. |
+| 💾 | **Local storage** | Sheets and fonts live in IndexedDB; drafts persist too. The built-in font needs no download. |
 | 🖥️ | **Desktop ready** | Tauri 2 configuration, native Save As dialog and release profile included. |
+| 🖋️ | **Bold text** | Inline `**bold**` (and heading runs) render heavier: bold glyphs get fill + stroke, a 1.04× advance bump and a lighter ballpoint dry-skip pass; `Ctrl/Cmd+B` or the **B** button wraps/unwraps the selection. |
+| 🧰 | **Font gallery** | Searchable preview grid with 14 verified Google Fonts (neat / cursive / print), favorites, custom fonts, lazy `@font-face` injection and IndexedDB caching. |
+
+## Font gallery & bold text (v1.1)
+
+### Font gallery
+
+- 14 verified Google Fonts (OFL) are bundled in `public/fonts/`, grouped into neat (Patrick Hand, Handlee, Mali, Neucha, Short Stack), cursive (Homemade Apple, Cedarville Cursive, La Belle Aurore, Reenie Beanie, Marck Script) and print (Shadows Into Light, Indie Flower, Architects Daughter, Covered By Your Grace).
+- The built-in default is **Kalam Regular** (`default-handwriting.ttf`) — the only font requested at cold boot. Catalog fonts are fetched lazily, validated with `opentype.js`, and cached in IndexedDB, so each one is downloaded at most once.
+- The font picker (search, category / favorites / my-fonts pills, glyph previews) replaces the old `<select>`. `@font-face` rules are injected the first time the picker opens. Favorites live in `localStorage`.
+
+### Bold text
+
+- Inline `**bold**` (and `__bold__`) sets emphasis on the marked span; headings and list items are bold by default.
+- Bold glyphs are rendered with a heavier fill and stroke and their advances get a 1.04× bump, so bold and regular passes share one cursor.
+- Ballpoint pen: two passes (regular at a 0.11 dry-skip tile, bold at 0.03); gel: single pass with the existing blur.
+- No literal `**` remains in the rendered text.
 
 ## Quick start
 
@@ -64,7 +81,7 @@ npm run preview
 ## Usage
 
 1. **Pick a sheet** — start with *Classic College Ruled*, or calibrate/upload your own.
-2. **Write** — paste or type an assignment. Headings, paragraphs, lists and margin tags such as `Q.1` / `Ans:` are parsed automatically.
+2. **Write** — paste or type an assignment. Headings, paragraphs, lists and margin tags such as `Q.1` / `Ans:` are parsed automatically. Inline `**bold**` spans render heavier (Ctrl/Cmd+B or the **B** button wraps the selection).
 3. **Tune the realism drawer** — pen type, inks, font scale, messiness, baseline drift, scratch-outs, camera variance, scanner filter, seed.
 4. **Export PDF** — watch per-page progress, then save through the browser or the native desktop dialog.
 5. **Optional: Font Studio** — download the printable grid, fill it, upload a photo, preview every traced glyph and save the `.otf`.
@@ -111,7 +128,7 @@ handwrite-studio/
 │   ├── storage/       # IndexedDB + browser/native file saving
 │   ├── style.css
 │   └── main.ts
-├── public/fonts/      # bundled handwriting font
+├── public/fonts/      # bundled handwriting fonts (default + Google Fonts catalog)
 ├── scripts/           # synthetic line-detector checks
 ├── src-tauri/         # Tauri 2 desktop shell
 ├── docs/              # README screenshot
@@ -142,13 +159,15 @@ Per-page breakdown at 1240 × 1754: composite render **27–58 ms**, camera vari
 
 | Asset | Raw | Gzip |
 |---|---:|---:|
-| Initial entry `index-*.js` | 83.98 kB | **26.18 kB** |
-| CSS | 20.63 kB | 5.06 kB |
-| PDF export worker shell | 41.33 kB | 14.45 kB |
+| Initial entry `index-*.js` | 96.60 kB | **30.10 kB** |
+| CSS | 26.08 kB | 5.86 kB |
+| PDF export worker shell | 41.92 kB | 14.4 kB |
 | `jspdf` (lazy) | 398.53 kB | 129.45 kB |
 | `opentype.js` (lazy) | 236.49 kB | 67.67 kB |
 | `scanic` (lazy) | 106.02 kB | 42.49 kB |
 | Font Studio (lazy) | 14.46 kB | 5.51 kB |
+| Parser chunk (lazy) | 67.96 kB | 21.39 kB |
+| Ink compositor chunk (lazy) | 34.99 kB | 12.08 kB |
 
 Initial boot stays under the 100 kB gzip budget; heavy engines are dynamically imported.
 
@@ -184,7 +203,7 @@ In the browser, Export PDF falls back to a normal Blob download. Inside Tauri it
 
 ## Constraints & limitations
 
-- **No network at runtime.** Sheets, fonts and drafts stay in IndexedDB.
+- **No network at runtime.** Sheets and drafts stay in IndexedDB; the built-in font is bundled. Catalog fonts are fetched once from the local static server and cached in IndexedDB.
 - **Deterministic only.** `Math.random()` is banned in the rendering pipeline; all variation comes from seeded PRNGs.
 - **No rich-text editor, diagrams, sketch slots, cloud sync or telemetry.**
 - **GSUB alternates are not emitted yet.** Multi-variant cells are traced and aligned, but the compiler selects the first inked variant rather than registering OpenType alternates.

@@ -1,6 +1,6 @@
 import type { Font, Glyph, PathCommand } from 'opentype.js';
 import rough from 'roughjs';
-import type { PlacedLine, RealismConfig } from '../types';
+import type { PlacedLine, RealismConfig, StyledRun } from '../types';
 import { clamp } from './canvas';
 import {
   createSeededRandom,
@@ -25,6 +25,8 @@ import {
  * document produces byte-identical geometry.
  */
 
+export type WeightPass = 'all' | 'regular' | 'bold';
+
 export interface DrawLineInput {
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
   line: PlacedLine;
@@ -32,6 +34,7 @@ export interface DrawLineInput {
   realism: RealismConfig;
   pageSeed: number;
   rightLimitPx: number;
+  weightPass?: WeightPass;
 }
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -56,6 +59,14 @@ const SCRATCH_PROBABILITY_SCALE = 0.35;
 const SCRATCH_STROKE_WIDTH = 1.4;
 const UNDERLINE_STROKE_WIDTH = 1.35;
 
+/** Must match the parser's wrapping safety factor so bold lines stay aligned. */
+const BOLD_ADVANCE_MULTIPLIER = 1.04;
+const BOLD_STROKE_RATIO = 0.036;
+const MIN_BOLD_STROKE_PX = 0.8;
+const BALLPOINT_REGULAR_ALPHA = 0.82;
+const GEL_REGULAR_ALPHA = 0.9;
+const BOLD_INK_ALPHA = 0.97;
+
 const DEG_TO_RAD = Math.PI / 180;
 const WHITESPACE_PATTERN = /\s/u;
 const FIRST_WORD_PATTERN = /\S+/u;
@@ -72,12 +83,17 @@ const roughGenerator = rough.generator();
 export function drawPlacedLine(input: DrawLineInput): void {
   const { ctx, line, font, realism, pageSeed, rightLimitPx } = input;
 
+  const weightPass = input.weightPass ?? 'all';
+  const drawDecorations = weightPass !== 'bold';
+  const regularAlpha =
+    realism.penType === 'gel' ? GEL_REGULAR_ALPHA : BALLPOINT_REGULAR_ALPHA;
   const fontSizePx = sanitizeFontSize(line.fontSizePx);
   const strength = sanitizeUnit(realism.glyphPerturbStrength);
   const driftStrength = sanitizeUnit(realism.baselineDrift);
   const scratchFrequency = sanitizeUnit(realism.scratchOutFrequency);
   const lineSeed = `${pageSeed}:${line.pageIndex}:${line.lineIndex}:${line.seedOffset}`;
   const text = line.text ?? '';
+  const runs = resolveLineRuns(line);
 
   // One low-frequency offset for the whole line, plus a gentle per-x slope.
   const lineDrift =
@@ -94,12 +110,17 @@ export function drawPlacedLine(input: DrawLineInput): void {
   };
 
   // Margin tags sit to the left of the margin rule and are right-aligned.
-  if (line.marginTag && line.marginTagX !== undefined && line.marginTag.length > 0) {
+  if (
+    drawDecorations &&
+    line.marginTag &&
+    line.marginTagX !== undefined &&
+    line.marginTag.length > 0
+  ) {
     const tagWidth = measureTextAdvance(line.marginTag, font, fontSizePx);
     const tagStart = Math.max(0, line.marginTagX - tagWidth);
     renderGlyphRun({
       ctx,
-      text: line.marginTag,
+      runs: [{ text: line.marginTag, bold: false }],
       startX: tagStart,
       font,
       fontSizePx,
@@ -107,6 +128,8 @@ export function drawPlacedLine(input: DrawLineInput): void {
       strength,
       seedPrefix: `${lineSeed}:tag`,
       baselineAt,
+      weightPass,
+      regularAlpha,
     });
   }
 
@@ -123,9 +146,11 @@ export function drawPlacedLine(input: DrawLineInput): void {
   let renderedEndX = line.x;
   if (text.length > 0) {
     if (scratch) {
+      // The typo is not styled text: it advances identically on every pass but
+      // is only inked on the regular pass, never thickened by the bold pass.
       const typoEndX = renderGlyphRun({
         ctx,
-        text: scratch.typo,
+        runs: [{ text: scratch.typo, bold: false }],
         startX: line.x,
         font,
         fontSizePx,
@@ -133,19 +158,23 @@ export function drawPlacedLine(input: DrawLineInput): void {
         strength,
         seedPrefix: `${lineSeed}:typo`,
         baselineAt,
+        weightPass,
+        regularAlpha,
       });
-      drawScratchStrokes(
-        ctx,
-        line.x,
-        typoEndX,
-        baselineAt((line.x + typoEndX) * 0.5),
-        fontSizePx,
-        line.inkHex,
-        `${lineSeed}:scratch`,
-      );
+      if (drawDecorations) {
+        drawScratchStrokes(
+          ctx,
+          line.x,
+          typoEndX,
+          baselineAt((line.x + typoEndX) * 0.5),
+          fontSizePx,
+          line.inkHex,
+          `${lineSeed}:scratch`,
+        );
+      }
       renderedEndX = renderGlyphRun({
         ctx,
-        text,
+        runs,
         startX: typoEndX + scratch.gapWidth,
         font,
         fontSizePx,
@@ -153,11 +182,13 @@ export function drawPlacedLine(input: DrawLineInput): void {
         strength,
         seedPrefix: `${lineSeed}:text`,
         baselineAt,
+        weightPass,
+        regularAlpha,
       });
     } else {
       renderedEndX = renderGlyphRun({
         ctx,
-        text,
+        runs,
         startX: line.x,
         font,
         fontSizePx,
@@ -165,11 +196,13 @@ export function drawPlacedLine(input: DrawLineInput): void {
         strength,
         seedPrefix: `${lineSeed}:text`,
         baselineAt,
+        weightPass,
+        regularAlpha,
       });
     }
   }
 
-  if (line.underline && renderedEndX > line.x) {
+  if (drawDecorations && line.underline && renderedEndX > line.x) {
     drawRoughUnderline(
       ctx,
       line.x,
@@ -181,24 +214,28 @@ export function drawPlacedLine(input: DrawLineInput): void {
   }
 }
 
-export function measureTextAdvance(text: string, font: Font, fontSizePx: number): number {
+export function measureTextAdvance(
+  text: string,
+  font: Font,
+  fontSizePx: number,
+  bold = false,
+): number {
   if (text.length === 0) {
     return 0;
   }
 
   const size = sanitizeFontSize(fontSizePx);
+  let width = text.length * 0.5 * size;
   try {
     const advance = font.getAdvanceWidth(text, size);
     if (Number.isFinite(advance) && advance >= 0) {
-      return advance;
+      width = advance;
     }
   } catch {
-    // Some malformed / partial fonts throw on missing metrics; estimate below.
+    // Some malformed / partial fonts throw on missing metrics; keep the estimate.
   }
 
-  const unitsPerEm = getUnitsPerEm(font);
-  const estimatedUnits = text.length * unitsPerEm * 0.5;
-  return (estimatedUnits / unitsPerEm) * size;
+  return bold ? width * BOLD_ADVANCE_MULTIPLIER : width;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -207,7 +244,7 @@ export function measureTextAdvance(text: string, font: Font, fontSizePx: number)
 
 interface GlyphRunInput {
   ctx: Ctx2D;
-  text: string;
+  runs: readonly StyledRun[];
   startX: number;
   font: Font;
   fontSizePx: number;
@@ -215,62 +252,96 @@ interface GlyphRunInput {
   strength: number;
   seedPrefix: string;
   baselineAt: (x: number) => number;
+  weightPass: WeightPass;
+  regularAlpha: number;
 }
 
-/** Renders a run of glyphs and returns the pen X after the final advance. */
-function renderGlyphRun(input: GlyphRunInput): number {
-  const { ctx, text, startX, font, fontSizePx, inkHex, strength, seedPrefix, baselineAt } = input;
-  if (text.length === 0) {
-    return startX;
+/** Falls back to a single regular run when no inline styling is present. */
+function resolveLineRuns(line: PlacedLine): readonly StyledRun[] {
+  if (line.runs && line.runs.length > 0) {
+    return line.runs;
   }
+  return [{ text: line.text ?? '', bold: false }];
+}
+
+/**
+ * Renders a run of glyphs and returns the pen X after the final advance.
+ *
+ * Both ink passes run the exact same geometry pipeline; `weightPass` only
+ * decides whether a glyph's fill/stroke is issued. Advances, kerning, word
+ * spacing, baseline lookup and PRNG draws are therefore identical, so the
+ * regular and bold passes land every glyph on the same x.
+ */
+function renderGlyphRun(input: GlyphRunInput): number {
+  const { ctx, runs, startX, font, fontSizePx, inkHex, strength, seedPrefix, baselineAt } = input;
+  const { weightPass, regularAlpha } = input;
 
   const unitsPerEm = getUnitsPerEm(font);
   const scale = fontSizePx / unitsPerEm;
+  const boldStrokeWidth = Math.max(MIN_BOLD_STROKE_PX, fontSizePx * BOLD_STROKE_RATIO);
   let penX = startX;
   let previousGlyph: Glyph | null = null;
   let glyphIndex = 0;
 
   ctx.save();
   ctx.fillStyle = inkHex;
+  ctx.strokeStyle = inkHex;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
-  for (const char of text) {
-    const codePoint = char.codePointAt(0) ?? 0;
-    const glyph = font.charToGlyph(char);
+  for (const run of runs) {
+    for (const char of run.text) {
+      const isBold = run.bold;
+      const shouldDraw = weightPass === 'all' || (weightPass === 'bold') === isBold;
+      const codePoint = char.codePointAt(0) ?? 0;
+      const glyph = font.charToGlyph(char);
 
-    if (previousGlyph) {
-      penX += safeKerning(font, previousGlyph, glyph) * scale;
+      if (previousGlyph) {
+        penX += safeKerning(font, previousGlyph, glyph) * scale;
+      }
+
+      const advanceUnits = glyph.advanceWidth ?? unitsPerEm * 0.5;
+      let advance = advanceUnits * scale;
+      if (isBold) {
+        advance *= BOLD_ADVANCE_MULTIPLIER;
+      }
+
+      if (WHITESPACE_PATTERN.test(char)) {
+        const spaceRandom = createSeededRandom(`${seedPrefix}:space:${glyphIndex}:${codePoint}`);
+        advance *=
+          1 + randomRange(spaceRandom, -WORD_SPACING_VARIANCE, WORD_SPACING_VARIANCE) * strength;
+      } else {
+        const pathRandom = createSeededRandom(`${seedPrefix}:path:${glyphIndex}:${codePoint}`);
+        const motionRandom = createSeededRandom(`${seedPrefix}:motion:${glyphIndex}:${codePoint}`);
+
+        const glyphPath = glyph.getPath(0, 0, fontSizePx);
+        const perturbedPath = buildPerturbedPath(glyphPath.commands, pathRandom, fontSizePx, strength);
+
+        const jitter = randomRange(motionRandom, -BASELINE_JITTER_PX, BASELINE_JITTER_PX) * strength;
+        const rotation =
+          randomRange(motionRandom, -GLYPH_ROTATION_DEG, GLYPH_ROTATION_DEG) * DEG_TO_RAD * strength;
+        const baselineY = baselineAt(penX);
+
+        if (shouldDraw) {
+          ctx.save();
+          ctx.globalAlpha = isBold ? BOLD_INK_ALPHA : regularAlpha;
+          // Rotate around the glyph's horizontal midpoint so the advance stays put.
+          ctx.translate(penX + advance * 0.5, baselineY + jitter);
+          ctx.rotate(rotation);
+          ctx.translate(-advance * 0.5, 0);
+          ctx.fill(perturbedPath);
+          if (isBold) {
+            ctx.lineWidth = boldStrokeWidth;
+            ctx.stroke(perturbedPath);
+          }
+          ctx.restore();
+        }
+      }
+
+      penX += advance;
+      previousGlyph = glyph;
+      glyphIndex += 1;
     }
-
-    const advanceUnits = glyph.advanceWidth ?? unitsPerEm * 0.5;
-    let advance = advanceUnits * scale;
-
-    if (WHITESPACE_PATTERN.test(char)) {
-      const spaceRandom = createSeededRandom(`${seedPrefix}:space:${glyphIndex}:${codePoint}`);
-      advance *= 1 + randomRange(spaceRandom, -WORD_SPACING_VARIANCE, WORD_SPACING_VARIANCE) * strength;
-    } else {
-      const pathRandom = createSeededRandom(`${seedPrefix}:path:${glyphIndex}:${codePoint}`);
-      const motionRandom = createSeededRandom(`${seedPrefix}:motion:${glyphIndex}:${codePoint}`);
-
-      const glyphPath = glyph.getPath(0, 0, fontSizePx);
-      const perturbedPath = buildPerturbedPath(glyphPath.commands, pathRandom, fontSizePx, strength);
-
-      const jitter = randomRange(motionRandom, -BASELINE_JITTER_PX, BASELINE_JITTER_PX) * strength;
-      const rotation =
-        randomRange(motionRandom, -GLYPH_ROTATION_DEG, GLYPH_ROTATION_DEG) * DEG_TO_RAD * strength;
-      const baselineY = baselineAt(penX);
-
-      ctx.save();
-      // Rotate around the glyph's horizontal midpoint so the advance stays put.
-      ctx.translate(penX + advance * 0.5, baselineY + jitter);
-      ctx.rotate(rotation);
-      ctx.translate(-advance * 0.5, 0);
-      ctx.fill(perturbedPath);
-      ctx.restore();
-    }
-
-    penX += advance;
-    previousGlyph = glyph;
-    glyphIndex += 1;
   }
 
   ctx.restore();

@@ -301,6 +301,48 @@ export async function deleteFont(id: string): Promise<WriteResult> {
 }
 
 /* ------------------------------------------------------------------------- */
+/* Catalog font cache (downloaded on demand, never boot)                     */
+/* ------------------------------------------------------------------------- */
+
+export const CATALOG_FONT_STORE = createStore(
+  'handwrite_studio_catalog_fonts',
+  'fonts',
+);
+
+const memoryCatalogFonts = new Map<string, ArrayBuffer>();
+
+export async function getCachedCatalogFont(id: string): Promise<ArrayBuffer | null> {
+  try {
+    const value = await get<ArrayBuffer>(id, CATALOG_FONT_STORE);
+    if (value instanceof ArrayBuffer && value.byteLength > 0) {
+      memoryCatalogFonts.set(id, value);
+      return value;
+    }
+  } catch (error) {
+    markStorageUnavailable(error);
+  }
+  return memoryCatalogFonts.get(id) ?? null;
+}
+
+export async function saveCachedCatalogFont(
+  id: string,
+  buffer: ArrayBuffer,
+): Promise<WriteResult> {
+  if (buffer.byteLength === 0) {
+    throw new Error('Refusing to cache an empty font buffer.');
+  }
+  memoryCatalogFonts.set(id, buffer);
+  try {
+    await set(id, buffer, CATALOG_FONT_STORE);
+    persistent = true;
+    return { persisted: true };
+  } catch (error) {
+    markStorageUnavailable(error);
+    return { persisted: false };
+  }
+}
+
+/* ------------------------------------------------------------------------- */
 /* Editor draft                                                              */
 /* ------------------------------------------------------------------------- */
 

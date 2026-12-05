@@ -20,7 +20,9 @@ import { seededNoise2D } from './prng';
  */
 
 const DRY_SKIP_TILE_SIZE = 128;
-const DRY_SKIP_GLOBAL_ALPHA = 0.1;
+/** Heavier erosion applied after the regular pass, lighter after the bold pass. */
+const DRY_SKIP_REGULAR_ALPHA = 0.11;
+const DRY_SKIP_BOLD_ALPHA = 0.03;
 const DRY_SKIP_COARSE_FREQUENCY = 0.055;
 const DRY_SKIP_FINE_FREQUENCY = 0.18;
 const GEL_BLUR_FILTER = 'blur(0.35px)';
@@ -121,9 +123,9 @@ function wrappedNoiseSample(
 
 /**
  * Paints the 128 x 128 mask as black pixels whose alpha carries the noise.
- * Alpha is mostly very low with sparse, sharper holes, so a 0.10
+ * Alpha is mostly very low with sparse, sharper holes, so a low-alpha
  * `destination-out` overlay reads as speckled dry-pressure skips instead of a
- * uniform fade. Even the strongest hole erases under 10% of a glyph pixel.
+ * uniform fade.
  */
 function paintDrySkipTile(ctx: RenderContext2D, seed: number): void {
   const image = ctx.createImageData(DRY_SKIP_TILE_SIZE, DRY_SKIP_TILE_SIZE);
@@ -225,27 +227,42 @@ export function renderPageComposite(input: RenderPageInput): void {
   // Transparent offscreen ink layer for all placed lines.
   const ink = createAlphaSurface(width, height);
   const rightLimitPx = calibration.imageWidth - calibration.rightPaddingPx;
-  for (const line of layout.lines) {
-    drawPlacedLine({
-      ctx: ink.ctx,
-      line,
-      font,
-      realism,
-      pageSeed,
-      rightLimitPx,
-    });
-  }
+  const drawLines = (weightPass: 'all' | 'regular' | 'bold'): void => {
+    for (const line of layout.lines) {
+      drawPlacedLine({
+        ctx: ink.ctx,
+        line,
+        font,
+        realism,
+        pageSeed,
+        rightLimitPx,
+        weightPass,
+      });
+    }
+  };
 
-  // Ballpoint: erase sparse alpha holes from a seamless 128x128 noise tile
-  // (destination-out at 0.10 global alpha) to create dry-pressure skips.
-  let inkLayer: RenderCanvas = ink.canvas;
-  if (realism.penType === 'ballpoint') {
-    const tile = resolveDrySkipTile(realism.seed);
+  // Erases sparse alpha holes from the seamless 128x128 noise tile. Ballpoint
+  // erodes after each ink pass so regular strokes stay drier than bold ones.
+  const applyDrySkip = (alpha: number, tile: RenderCanvas): void => {
     ink.ctx.save();
     ink.ctx.globalCompositeOperation = 'destination-out';
-    ink.ctx.globalAlpha = DRY_SKIP_GLOBAL_ALPHA;
+    ink.ctx.globalAlpha = alpha;
     ink.ctx.drawImage(tile, 0, 0, width, height);
     ink.ctx.restore();
+  };
+
+  let inkLayer: RenderCanvas = ink.canvas;
+  if (realism.penType === 'ballpoint') {
+    // Two passes on the same surface: regular words first get the heavier
+    // dry-skip erosion, then bold words are pressed in and only lightly aged,
+    // so they stay darker and fuller without a second canvas.
+    const tile = resolveDrySkipTile(realism.seed);
+    drawLines('regular');
+    applyDrySkip(DRY_SKIP_REGULAR_ALPHA, tile);
+    drawLines('bold');
+    applyDrySkip(DRY_SKIP_BOLD_ALPHA, tile);
+  } else {
+    drawLines('all');
   }
 
   // Gel: soften the finished ink layer with a 0.35px blur when supported.

@@ -8,6 +8,7 @@ import type {
   PageLayout,
   PlacedLine,
   RealismConfig,
+  StyledRun,
 } from '../types';
 import { hashString } from './prng';
 
@@ -15,9 +16,11 @@ import { hashString } from './prng';
  * Markdown -> handwritten line layout.
  *
  * `parseDocument` turns the editor text into a small, renderer-friendly block
- * list. `layoutDocument` wraps every block with opentype.js advance widths,
- * caches the wrapped lines per paragraph/style/font so an edit only re-wraps
- * the changed paragraph, and then paginates the lines onto ruled sheet slots.
+ * list, keeping inline `**bold**` / `__bold__` emphasis as `StyledRun[]` runs.
+ * `layoutDocument` wraps every block with opentype.js advance widths (bold runs
+ * get a small extra advance), caches the wrapped lines per paragraph/style/font
+ * so an edit only re-wraps the changed paragraph, and then paginates the lines
+ * onto ruled sheet slots.
  *
  * canvas-txt is the genuine fallback wrapping path for fonts whose advance
  * metrics are missing or invalid (for example a freshly loaded custom face).
@@ -43,9 +46,12 @@ const MARGIN_TAG_PATTERN =
 
 const MAX_INDENT_LEVEL = 3;
 const BULLET_MARGIN_TAG = '•';
+const WHITESPACE_CHAR = /\s/u;
 
-function normalizeWhitespace(value: string): string {
-  return value.replace(/\s+/gu, ' ').trim();
+/** One UTF-16 code unit plus the emphasis state that applies to it. */
+interface StyledChar {
+  ch: string;
+  bold: boolean;
 }
 
 function readTokenText(token: Token): string {
@@ -69,56 +75,151 @@ function isBlockquoteToken(token: Token): token is Tokens.Blockquote {
   return token.type === 'blockquote';
 }
 
-/** Flattens inline Markdown tokens to their visible text. */
-function inlineTokenText(token: Token): string {
+function pushStyledText(out: StyledChar[], value: string, bold: boolean): void {
+  for (let index = 0; index < value.length; index += 1) {
+    out.push({ ch: value[index], bold });
+  }
+}
+
+/**
+ * Flattens one inline token into styled characters. Only `strong` turns bold
+ * on; every other visible token keeps the emphasis it inherited (so `em`,
+ * `codespan`, `escape`, `link`, `html` and `del` stay normal outside `strong`).
+ */
+function collectInlineChars(
+  token: Token,
+  bold: boolean,
+  out: StyledChar[],
+): void {
   switch (token.type) {
     case 'text': {
       const nested = token.tokens;
       if (nested && nested.length > 0) {
-        return flattenTokens(nested);
+        collectTokenChars(nested, bold, out);
+      } else {
+        pushStyledText(out, readTokenText(token), bold);
       }
-      return readTokenText(token);
+      return;
     }
-    case 'strong':
+    case 'strong': {
+      const nested = (token as Tokens.Generic).tokens;
+      if (Array.isArray(nested) && nested.length > 0) {
+        collectTokenChars(nested as Token[], true, out);
+      } else {
+        pushStyledText(out, readTokenText(token), true);
+      }
+      return;
+    }
     case 'em':
     case 'del':
     case 'link':
     case 'image': {
       const nested = (token as Tokens.Generic).tokens;
       if (Array.isArray(nested) && nested.length > 0) {
-        return flattenTokens(nested as Token[]);
+        collectTokenChars(nested as Token[], bold, out);
+      } else {
+        pushStyledText(out, readTokenText(token), bold);
       }
-      return readTokenText(token);
+      return;
     }
     case 'codespan':
     case 'escape':
-      return readTokenText(token);
+      pushStyledText(out, readTokenText(token), bold);
+      return;
     case 'br':
-      return ' ';
+      pushStyledText(out, ' ', bold);
+      return;
     case 'html':
-      return readTokenText(token).replace(/<[^>]*>/gu, '');
+      pushStyledText(out, readTokenText(token).replace(/<[^>]*>/gu, ''), bold);
+      return;
     default:
-      return '';
+      return;
   }
 }
 
-function flattenTokens(tokens: readonly Token[] | undefined): string {
+function collectTokenChars(
+  tokens: readonly Token[] | undefined,
+  bold: boolean,
+  out: StyledChar[],
+): void {
   if (!tokens || tokens.length === 0) {
-    return '';
+    return;
   }
-  let result = '';
   for (const token of tokens) {
-    result += inlineTokenText(token);
+    collectInlineChars(token, bold, out);
   }
-  return result;
+}
+
+function styledText(chars: readonly StyledChar[]): string {
+  let text = '';
+  for (const char of chars) {
+    text += char.ch;
+  }
+  return text;
 }
 
 /**
- * Text of one list item, excluding any nested list (which is emitted as its own
- * indented paragraphs by `emitList`).
+ * Collapses runs of whitespace to one space and trims the ends, keeping each
+ * character's emphasis. This matches `normalizeWhitespace` exactly while
+ * preserving a bold flag per remaining code unit.
  */
-function listItemContent(item: Tokens.ListItem): string {
-  const parts: string[] = [];
+function normalizeStyledChars(chars: readonly StyledChar[]): StyledChar[] {
+  const out: StyledChar[] = [];
+  let pendingSpace: StyledChar | null = null;
+  for (const char of chars) {
+    if (WHITESPACE_CHAR.test(char.ch)) {
+      if (out.length > 0) {
+        pendingSpace = { ch: ' ', bold: char.bold };
+      }
+      continue;
+    }
+    if (pendingSpace) {
+      out.push(pendingSpace);
+      pendingSpace = null;
+    }
+    out.push(char);
+  }
+  return out;
+}
+
+/** Splits an optional leading `Q.1` / `Ans:` / `(a)` prefix off a block. */
+function extractMarginTagChars(chars: readonly StyledChar[]): {
+  chars: StyledChar[];
+  marginTag?: string;
+} {
+  const text = styledText(chars);
+  const match = MARGIN_TAG_PATTERN.exec(text);
+  if (!match) {
+    return { chars: chars.slice() };
+  }
+  const marginTag = match[1].trim();
+  let start = match[0].length;
+  while (start < text.length && WHITESPACE_CHAR.test(text[start])) {
+    start += 1;
+  }
+  return { chars: chars.slice(start), marginTag };
+}
+
+/** Merges adjacent characters that share the same emphasis, dropping empties. */
+function styledCharsToRuns(chars: readonly StyledChar[]): StyledRun[] {
+  const runs: StyledRun[] = [];
+  for (const char of chars) {
+    const last = runs[runs.length - 1];
+    if (last && last.bold === char.bold) {
+      last.text += char.ch;
+    } else {
+      runs.push({ text: char.ch, bold: char.bold });
+    }
+  }
+  return runs;
+}
+
+/**
+ * Styled text of one list item, excluding any nested list (which is emitted as
+ * its own indented paragraphs by `emitList`).
+ */
+function listItemChars(item: Tokens.ListItem): StyledChar[] {
+  const parts: StyledChar[][] = [];
   for (const token of item.tokens) {
     switch (token.type) {
       case 'list':
@@ -127,19 +228,41 @@ function listItemContent(item: Tokens.ListItem): string {
         break;
       case 'paragraph':
       case 'text': {
-        const nested = flattenTokens(token.tokens);
-        parts.push(nested || readTokenText(token));
+        const nested: StyledChar[] = [];
+        collectTokenChars(token.tokens, false, nested);
+        if (nested.length === 0) {
+          pushStyledText(nested, readTokenText(token), false);
+        }
+        if (nested.length > 0) {
+          parts.push(nested);
+        }
         break;
       }
-      case 'blockquote':
-        parts.push(flattenTokens(token.tokens));
+      case 'blockquote': {
+        const nested: StyledChar[] = [];
+        collectTokenChars(token.tokens, false, nested);
+        parts.push(nested);
         break;
-      default:
-        parts.push(inlineTokenText(token));
+      }
+      default: {
+        const nested: StyledChar[] = [];
+        collectInlineChars(token, false, nested);
+        parts.push(nested);
         break;
+      }
     }
   }
-  return parts.join(' ');
+
+  const out: StyledChar[] = [];
+  parts.forEach((part, index) => {
+    if (index > 0) {
+      out.push({ ch: ' ', bold: false });
+    }
+    for (const char of part) {
+      out.push(char);
+    }
+  });
+  return out;
 }
 
 function emitList(
@@ -154,7 +277,8 @@ function emitList(
       : 1;
 
   list.items.forEach((item, index) => {
-    const text = normalizeWhitespace(listItemContent(item));
+    const chars = normalizeStyledChars(listItemChars(item));
+    const text = styledText(chars);
     if (text.length > 0) {
       const marginTag = list.ordered
         ? `${start + index}.`
@@ -162,6 +286,7 @@ function emitList(
       blocks.push({
         type: 'paragraph',
         text,
+        runs: styledCharsToRuns(chars),
         indentLevel,
         marginTag,
       });
@@ -175,38 +300,28 @@ function emitList(
   });
 }
 
-/** Splits an optional leading `Q.1` / `Ans:` / `(a)` prefix off a block. */
-function extractMarginTag(text: string): { text: string; marginTag?: string } {
-  const match = MARGIN_TAG_PATTERN.exec(text);
-  if (!match) {
-    return { text };
-  }
-  const marginTag = match[1].trim();
-  const remaining = text.slice(match[0].length).trim();
-  if (remaining.length === 0) {
-    return { text: '', marginTag };
-  }
-  return { text: remaining, marginTag };
-}
-
 function collectBlocks(
   tokens: readonly Token[],
   blocks: DocumentBlock[],
 ): void {
   for (const token of tokens) {
     if (isHeadingToken(token)) {
-      const raw = normalizeWhitespace(
-        flattenTokens(token.tokens) || readTokenText(token),
-      );
-      const extracted = extractMarginTag(raw);
-      if (extracted.text.length === 0) {
+      const chars: StyledChar[] = [];
+      collectTokenChars(token.tokens, true, chars);
+      if (chars.length === 0) {
+        pushStyledText(chars, readTokenText(token), true);
+      }
+      const extracted = extractMarginTagChars(normalizeStyledChars(chars));
+      const text = styledText(extracted.chars);
+      if (text.length === 0) {
         continue;
       }
       const level: 1 | 2 = token.depth === 1 ? 1 : 2;
       blocks.push({
         type: 'heading',
         level,
-        text: extracted.text,
+        text,
+        runs: styledCharsToRuns(extracted.chars),
         underline: true,
         marginTag: extracted.marginTag,
       });
@@ -214,16 +329,20 @@ function collectBlocks(
     }
 
     if (isParagraphToken(token)) {
-      const raw = normalizeWhitespace(
-        flattenTokens(token.tokens) || readTokenText(token),
-      );
-      const extracted = extractMarginTag(raw);
-      if (extracted.text.length === 0) {
+      const chars: StyledChar[] = [];
+      collectTokenChars(token.tokens, false, chars);
+      if (chars.length === 0) {
+        pushStyledText(chars, readTokenText(token), false);
+      }
+      const extracted = extractMarginTagChars(normalizeStyledChars(chars));
+      const text = styledText(extracted.chars);
+      if (text.length === 0) {
         continue;
       }
       blocks.push({
         type: 'paragraph',
-        text: extracted.text,
+        text,
+        runs: styledCharsToRuns(extracted.chars),
         indentLevel: 0,
         marginTag: extracted.marginTag,
       });
@@ -277,32 +396,64 @@ function getSegmenter(granularity: 'word' | 'grapheme'): Intl.Segmenter | null {
   return segmenter;
 }
 
-function segmentWords(text: string): string[] {
-  const segmenter = getSegmenter('word');
-  if (!segmenter) {
-    return text.split(/(\s+)/u).filter((part) => part.length > 0);
-  }
-
-  const parts: string[] = [];
-  for (const segment of segmenter.segment(text)) {
-    if (segment.segment.length > 0) {
-      parts.push(segment.segment);
-    }
-  }
-  return parts;
+interface TextRange {
+  start: number;
+  end: number;
 }
 
-function splitGraphemes(text: string): string[] {
-  const segmenter = getSegmenter('grapheme');
+/** Unicode word segments as UTF-16 ranges so wrapping can track offsets. */
+function segmentWordRanges(text: string): TextRange[] {
+  const segmenter = getSegmenter('word');
   if (!segmenter) {
-    return Array.from(text);
+    const ranges: TextRange[] = [];
+    const pattern = /\s+|\S+/gu;
+    let match = pattern.exec(text);
+    while (match !== null) {
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+      match = pattern.exec(text);
+    }
+    return ranges;
   }
 
-  const parts: string[] = [];
+  const ranges: TextRange[] = [];
   for (const segment of segmenter.segment(text)) {
-    parts.push(segment.segment);
+    if (segment.segment.length > 0) {
+      ranges.push({
+        start: segment.index,
+        end: segment.index + segment.segment.length,
+      });
+    }
   }
-  return parts;
+  return ranges;
+}
+
+function segmentGraphemeRanges(
+  text: string,
+  start: number,
+  end: number,
+): TextRange[] {
+  const value = text.slice(start, end);
+  const segmenter = getSegmenter('grapheme');
+  if (!segmenter) {
+    const ranges: TextRange[] = [];
+    let index = 0;
+    while (index < value.length) {
+      const codePoint = value.codePointAt(index);
+      const length = codePoint !== undefined && codePoint > 0xffff ? 2 : 1;
+      ranges.push({ start: start + index, end: start + index + length });
+      index += length;
+    }
+    return ranges;
+  }
+
+  const ranges: TextRange[] = [];
+  for (const segment of segmenter.segment(value)) {
+    ranges.push({
+      start: start + segment.index,
+      end: start + segment.index + segment.segment.length,
+    });
+  }
+  return ranges;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -310,29 +461,39 @@ function splitGraphemes(text: string): string[] {
 /* ------------------------------------------------------------------------- */
 
 const WRAP_SAFETY_FACTOR = 1.04;
+const BOLD_EXTRA_FACTOR = 0.04;
 const MIN_WRITABLE_WIDTH = 40;
 const WHITESPACE_ONLY = /^\s+$/u;
-const TRAILING_WHITESPACE = /\s+$/u;
 
-function advanceWidth(
+/** Raw opentype advance width without the global safety factor. */
+function measureRawAdvance(
   font: Font,
   text: string,
   fontSizePx: number,
 ): number | null {
   try {
     const width = font.getAdvanceWidth(text, fontSizePx);
-    if (!Number.isFinite(width)) {
-      return null;
-    }
-    // A non-empty visible run with zero advance means the font has no usable
-    // glyph metrics; let canvas-txt handle the block instead.
-    if (text.trim().length > 0 && width <= 0) {
-      return null;
-    }
-    return width * WRAP_SAFETY_FACTOR;
+    return Number.isFinite(width) ? width : null;
   } catch {
     return null;
   }
+}
+
+function advanceWidth(
+  font: Font,
+  text: string,
+  fontSizePx: number,
+): number | null {
+  const width = measureRawAdvance(font, text, fontSizePx);
+  if (width === null) {
+    return null;
+  }
+  // A non-empty visible run with zero advance means the font has no usable
+  // glyph metrics; let canvas-txt handle the block instead.
+  if (text.trim().length > 0 && width <= 0) {
+    return null;
+  }
+  return width * WRAP_SAFETY_FACTOR;
 }
 
 function fontHasUsableAdvances(font: Font, fontSizePx: number): boolean {
@@ -340,94 +501,183 @@ function fontHasUsableAdvances(font: Font, fontSizePx: number): boolean {
   return probe !== null && probe > 0;
 }
 
+/** Per-code-unit raw advances (second half of a surrogate pair stays zero). */
+function measureCharAdvances(
+  font: Font,
+  text: string,
+  fontSizePx: number,
+): number[] | null {
+  const advances = new Array<number>(text.length).fill(0);
+  for (let index = 0; index < text.length; ) {
+    const codePoint = text.codePointAt(index);
+    const length = codePoint !== undefined && codePoint > 0xffff ? 2 : 1;
+    const width = measureRawAdvance(
+      font,
+      text.slice(index, index + length),
+      fontSizePx,
+    );
+    if (width === null) {
+      return null;
+    }
+    advances[index] = width;
+    index += length;
+  }
+  return advances;
+}
+
 /**
- * Greedy Unicode-aware wrap using the opentype.js font metrics. Returns `null`
- * when the font cannot be measured so the caller can switch to canvas-txt.
+ * Prefix sum of safety-scaled advances for bold characters only. The 4% bold
+ * compensation multiplies the already-scaled advance, so a bold character is
+ * effectively 1.04x wider on top of the global 1.04x wrap safety factor.
+ */
+function buildBoldAdvancePrefix(
+  advances: readonly number[],
+  boldFlags: readonly boolean[],
+): number[] {
+  const prefix = new Array<number>(advances.length + 1).fill(0);
+  for (let index = 0; index < advances.length; index += 1) {
+    prefix[index + 1] =
+      prefix[index] +
+      (boldFlags[index] ? advances[index] * WRAP_SAFETY_FACTOR : 0);
+  }
+  return prefix;
+}
+
+/**
+ * Width of `text[start, end)`: kerning-aware advance plus a 4% extra advance
+ * for every bold character in the range, on top of the global safety factor.
+ */
+function measureRange(
+  text: string,
+  boldAdvancePrefix: readonly number[],
+  start: number,
+  end: number,
+  fontSizePx: number,
+  font: Font,
+): number | null {
+  const base = advanceWidth(font, text.slice(start, end), fontSizePx);
+  if (base === null) {
+    return null;
+  }
+  const boldExtra =
+    BOLD_EXTRA_FACTOR *
+    (boldAdvancePrefix[end] - boldAdvancePrefix[start]);
+  return base + boldExtra;
+}
+
+/**
+ * Greedy Unicode-aware wrap that tracks offsets and carries emphasis into the
+ * width. Returns `null` when the font cannot be measured so the caller can
+ * switch to canvas-txt.
  */
 function wrapWithFont(
   text: string,
+  boldFlags: readonly boolean[],
   maxWidth: number,
   fontSizePx: number,
   font: Font,
-): string[] | null {
+): TextRange[] | null {
   if (!fontHasUsableAdvances(font, fontSizePx)) {
     return null;
   }
+  const advances = measureCharAdvances(font, text, fontSizePx);
+  if (advances === null) {
+    return null;
+  }
+  const boldAdvancePrefix = buildBoldAdvancePrefix(advances, boldFlags);
 
-  const tokens = segmentWords(text);
-  const lines: string[] = [];
-  let line = '';
+  const measure = (start: number, end: number): number | null =>
+    measureRange(text, boldAdvancePrefix, start, end, fontSizePx, font);
+
+  const lines: TextRange[] = [];
+  let lineStart = -1;
+  let lineEnd = -1;
 
   const pushLine = (): void => {
-    const trimmed = line.replace(TRAILING_WHITESPACE, '');
-    if (trimmed.length > 0) {
-      lines.push(trimmed);
+    if (lineStart >= 0) {
+      let end = lineEnd;
+      while (end > lineStart && WHITESPACE_CHAR.test(text[end - 1])) {
+        end -= 1;
+      }
+      if (end > lineStart) {
+        lines.push({ start: lineStart, end });
+      }
     }
-    line = '';
+    lineStart = -1;
+    lineEnd = -1;
   };
 
-  for (const token of tokens) {
-    if (token.length === 0) {
+  for (const token of segmentWordRanges(text)) {
+    const tokenText = text.slice(token.start, token.end);
+    if (tokenText.length === 0) {
       continue;
     }
 
-    if (WHITESPACE_ONLY.test(token)) {
-      if (line.length === 0) {
+    if (WHITESPACE_ONLY.test(tokenText)) {
+      if (lineStart < 0) {
         continue;
       }
-      const width = advanceWidth(font, line + token, fontSizePx);
+      const width = measure(lineStart, token.end);
       if (width === null) {
         return null;
       }
       if (width <= maxWidth) {
-        line += token;
+        lineEnd = token.end;
       } else {
         pushLine();
       }
       continue;
     }
 
-    const candidateWidth = advanceWidth(font, line + token, fontSizePx);
-    if (candidateWidth === null) {
-      return null;
-    }
-
-    if (candidateWidth <= maxWidth) {
-      line += token;
-      continue;
-    }
-
-    if (line.length > 0) {
+    if (lineStart >= 0) {
+      const candidateWidth = measure(lineStart, token.end);
+      if (candidateWidth === null) {
+        return null;
+      }
+      if (candidateWidth <= maxWidth) {
+        lineEnd = token.end;
+        continue;
+      }
       pushLine();
     }
 
-    const tokenWidth = advanceWidth(font, token, fontSizePx);
+    const tokenWidth = measure(token.start, token.end);
     if (tokenWidth === null) {
       return null;
     }
-
     if (tokenWidth <= maxWidth) {
-      line = token;
+      lineStart = token.start;
+      lineEnd = token.end;
       continue;
     }
 
     // A single word wider than the column: break it on grapheme boundaries.
-    for (const grapheme of splitGraphemes(token)) {
-      const width = advanceWidth(font, line + grapheme, fontSizePx);
+    for (const grapheme of segmentGraphemeRanges(
+      text,
+      token.start,
+      token.end,
+    )) {
+      if (lineStart < 0) {
+        lineStart = grapheme.start;
+        lineEnd = grapheme.end;
+        continue;
+      }
+      const width = measure(lineStart, grapheme.end);
       if (width === null) {
         return null;
       }
-      if (width <= maxWidth || line.length === 0) {
-        line += grapheme;
+      if (width <= maxWidth) {
+        lineEnd = grapheme.end;
       } else {
         pushLine();
-        line = grapheme;
+        lineStart = grapheme.start;
+        lineEnd = grapheme.end;
       }
     }
   }
 
   pushLine();
-  return lines.length > 0 ? lines : [text];
+  return lines.length > 0 ? lines : [{ start: 0, end: text.length }];
 }
 
 let measureCanvas: HTMLCanvasElement | null = null;
@@ -480,17 +730,76 @@ function wrapWithCanvasTxt(
   }
 }
 
-function wrapText(
+interface WrappedLine {
+  text: string;
+  runs: StyledRun[];
+}
+
+/** Parallel bold flags for a block's plain text, derived from its runs. */
+function boldFlagsForBlock(block: DocumentBlock): boolean[] {
+  const heading = block.type === 'heading';
+  const runs = block.runs;
+  if (!runs || runs.length === 0) {
+    return new Array<boolean>(block.text.length).fill(heading);
+  }
+
+  const flags: boolean[] = [];
+  for (const run of runs) {
+    for (let index = 0; index < run.text.length; index += 1) {
+      flags.push(run.bold);
+    }
+  }
+  if (flags.length !== block.text.length) {
+    return new Array<boolean>(block.text.length).fill(heading);
+  }
+  return flags;
+}
+
+function sliceRuns(
   text: string,
+  boldFlags: readonly boolean[],
+  start: number,
+  end: number,
+): StyledRun[] {
+  const runs: StyledRun[] = [];
+  for (let index = start; index < end; index += 1) {
+    const bold = boldFlags[index] === true;
+    const last = runs[runs.length - 1];
+    if (last && last.bold === bold) {
+      last.text += text[index];
+    } else {
+      runs.push({ text: text[index], bold });
+    }
+  }
+  return runs;
+}
+
+function wrapBlock(
+  block: DocumentBlock,
   maxWidth: number,
   fontSizePx: number,
   font: Font,
-): string[] {
-  const fontLines = wrapWithFont(text, maxWidth, fontSizePx, font);
-  if (fontLines !== null) {
-    return fontLines;
+): WrappedLine[] {
+  const heading = block.type === 'heading';
+  const boldFlags = boldFlagsForBlock(block);
+  const ranges = wrapWithFont(block.text, boldFlags, maxWidth, fontSizePx, font);
+
+  if (ranges !== null) {
+    return ranges.map((range) => {
+      const lineText = block.text.slice(range.start, range.end);
+      const runs = sliceRuns(block.text, boldFlags, range.start, range.end);
+      return {
+        text: lineText,
+        runs:
+          runs.length > 0 ? runs : [{ text: lineText, bold: heading }],
+      };
+    });
   }
-  return wrapWithCanvasTxt(text, maxWidth, fontSizePx);
+
+  return wrapWithCanvasTxt(block.text, maxWidth, fontSizePx).map((lineText) => ({
+    text: lineText,
+    runs: [{ text: lineText, bold: heading }],
+  }));
 }
 
 /* ------------------------------------------------------------------------- */
@@ -559,6 +868,7 @@ function makeCacheKey(
     inkHex,
     Math.round(x * 100) / 100,
     block.text,
+    block.runs ?? null,
   ]);
 }
 
@@ -636,13 +946,14 @@ export function layoutDocument(input: LayoutDocumentInput): PageLayout[] {
 
     let cached = layoutCache.get(cacheKey);
     if (!cached) {
-      const wrapped = wrapText(block.text, writableWidth, fontSizePx, font);
-      cached = wrapped.map((lineText) => ({
+      const wrapped = wrapBlock(block, writableWidth, fontSizePx, font);
+      cached = wrapped.map((line) => ({
         pageIndex: 0,
         lineIndex: 0,
         x,
         y: 0,
-        text: lineText,
+        text: line.text,
+        runs: line.runs,
         fontSizePx,
         inkHex,
         underline: isHeading,

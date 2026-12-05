@@ -39,11 +39,30 @@ export interface RealismConfig {
 }
 
 export type DocumentBlock =
-  | { type: 'heading'; level: 1 | 2; marginTag?: string; text: string; underline: boolean }
-  | { type: 'paragraph'; marginTag?: string; text: string; indentLevel: number };
+  | {
+      type: 'heading';
+      level: 1 | 2;
+      marginTag?: string;
+      text: string;
+      runs?: StyledRun[];
+      underline: boolean;
+    }
+  | {
+      type: 'paragraph';
+      marginTag?: string;
+      text: string;
+      runs?: StyledRun[];
+      indentLevel: number;
+    };
 
 /** Convenience alias; identical to the persisted `SavedSheetTemplate` shape. */
 export type SheetTemplate = SavedSheetTemplate;
+
+/** Inline emphasis span: `bold` text is rendered with heavier pen pressure. */
+export interface StyledRun {
+  text: string;
+  bold: boolean;
+}
 
 /** One writable line after Markdown parsing, wrapping and pagination. */
 export interface PlacedLine {
@@ -54,11 +73,24 @@ export interface PlacedLine {
   marginTag?: string;
   marginTagX?: number;
   text: string;
+  runs?: StyledRun[];
   fontSizePx: number;
   inkHex: string;
   underline: boolean;
   indentLevel: number;
   seedOffset: number;
+}
+
+export type FontCategory = 'neat' | 'cursive' | 'print';
+
+/** One curated, lazily-downloaded handwriting font. */
+export interface FontCatalogEntry {
+  id: string;
+  name: string;
+  category: FontCategory;
+  url: string;
+  cssFamily: string;
+  isDefault?: boolean;
 }
 
 /** All writable lines belonging to one rendered page. */
