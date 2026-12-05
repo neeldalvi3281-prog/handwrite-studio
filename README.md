@@ -176,7 +176,7 @@ In the browser, Export PDF falls back to a normal Blob download. Inside Tauri it
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Start the Vite dev server |
-| `npm run build` | Type-check-free production build into `dist/` |
+| `npm run build` | Create the production build in `dist/` |
 | `npm run preview` | Serve the production build |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run test:detector` | 16 synthetic ruled-line / margin detector assertions |
