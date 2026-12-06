@@ -7,7 +7,7 @@ import { seededNoise2D } from './prng';
  *
  * Composite-First Rule: callers pass the already-composited sheet+multiply ink
  * canvas; this stage never re-lays text, so handwriting can never drift off
- * ruled lines. Per-page rotation, overscan zoom, pan and a shifted soft-light
+ * ruled lines. Per-page rotation, overscan zoom, pan and a shifted directional
  * lighting hotspot are keyed by (config.seed, pageIndex) with seeded noise.
  * `cameraVariance = 0` + `scannerLutPreset = 'none'` returns the source
  * untouched for flat/print mode. Scanner polish is a single linear ImageData
@@ -19,10 +19,11 @@ export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 
 export type ScannerLutPreset = 'none' | 'natural' | 'camscanner_crisp';
 
-const MAX_ROTATION_RAD = (0.75 * Math.PI) / 180; // up to ±0.75°
-const OVERSCAN_BASE = 0.015; // strictly >= 1 + 0.015 * ceil(v)
-const PAN_FRACTION = 0.004; // ±0.4% of canvas w/h
-const LIGHTING_OPACITY = 0.08; // 8% soft-light
+// v1.3: amplified ~3x camera-variance multipliers.
+const MAX_ROTATION_RAD = (2.4 * Math.PI) / 180; // up to ±2.4° (±1.2° @ 50%)
+const PAN_FRACTION = 0.018; // ±1.8% of canvas w/h framing shift
+const LIGHTING_OPACITY = 0.18; // ±18% directional luminance gradient (±9% @ 50%)
+const WB_TINT_RGB = 10; // ±10 RGB white-balance shift at 100%
 
 export interface CameraTransform {
   angleRad: number;
@@ -33,6 +34,12 @@ export interface CameraTransform {
   lightingX: number;
   lightingY: number;
   lightingOpacity: number;
+  /** Directional shadow angle (rad) for the linear luminance gradient. */
+  lightAngleRad: number;
+  /** Per-page warm/cool white-balance RGB shift (±10 at 100%). */
+  tintR: number;
+  tintG: number;
+  tintB: number;
   variance: number;
 }
 
@@ -91,16 +98,30 @@ export function computeCameraTransform(
       lightingX: w * 0.5,
       lightingY: h * 0.5,
       lightingOpacity: 0,
+      lightAngleRad: 0,
+      tintR: 0,
+      tintG: 0,
+      tintB: 0,
       variance: 0,
     };
   }
 
   const angleRad = seededNoise2D(seed, p * 0.17, 11.3) * MAX_ROTATION_RAD * v;
-  const overscan = 1 + OVERSCAN_BASE * Math.ceil(v); // >= 1.015x, <= 1.035x
+  // Safe overscan: never expose blank/transparent pixels after rotation + shift.
+  const aspect = w / h;
+  const overscan = Math.max(
+    1.0,
+    1.0 + Math.abs(Math.sin(angleRad)) * (aspect + 1.0 / aspect) + v * 0.035,
+  );
   const dx = seededNoise2D(seed, p * 0.19, 23.7) * PAN_FRACTION * v * w;
   const dy = seededNoise2D(seed, p * 0.23, 41.9) * PAN_FRACTION * v * h;
   const lightingX = w * 0.5 + seededNoise2D(seed, p * 0.29, 5.1) * w * 0.25 * v;
   const lightingY = h * 0.5 + seededNoise2D(seed, p * 0.31, 7.7) * h * 0.25 * v;
+  const lightAngleRad = seededNoise2D(seed, p * 0.37, 3.3) * Math.PI;
+  // Warm/cool white-balance drift, ±WB_TINT_RGB at 100%.
+  const tintR = seededNoise2D(seed, p * 0.41, 9.1) * WB_TINT_RGB * v;
+  const tintG = seededNoise2D(seed, p * 0.43, 12.4) * WB_TINT_RGB * v;
+  const tintB = seededNoise2D(seed, p * 0.47, 17.2) * WB_TINT_RGB * v;
 
   return {
     angleRad,
@@ -111,6 +132,10 @@ export function computeCameraTransform(
     lightingX,
     lightingY,
     lightingOpacity: LIGHTING_OPACITY * v,
+    lightAngleRad,
+    tintR,
+    tintG,
+    tintB,
     variance: v,
   };
 }
@@ -207,15 +232,22 @@ export function applyCameraVarianceAndLut(
     ctx.drawImage(sourceCanvas, 0, 0, w, h);
     ctx.restore();
 
-    // Shifted soft-light radial lighting hotspot.
+    // Directional phone/desk shadow gradient (±18% luminance).
     const opacity = t.lightingOpacity;
     if (opacity > 0) {
-      const radius = Math.max(w, h) * 0.85;
-      const grad = ctx.createRadialGradient(t.lightingX, t.lightingY, 0, t.lightingX, t.lightingY, radius);
-      grad.addColorStop(0, 'rgba(255, 252, 238, 1)');
-      grad.addColorStop(1, 'rgba(24, 30, 44, 1)');
+      const cx = w / 2;
+      const cy = h / 2;
+      const r = Math.hypot(w, h) / 2;
+      const ang = t.lightAngleRad;
+      const x0 = cx + Math.cos(ang) * r;
+      const y0 = cy + Math.sin(ang) * r;
+      const x1 = cx - Math.cos(ang) * r;
+      const y1 = cy - Math.sin(ang) * r;
+      const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+      grad.addColorStop(0, 'rgba(255, 250, 232, 1)'); // warm light edge
+      grad.addColorStop(1, 'rgba(10, 12, 18, 1)'); // shadowed opposite edge
       ctx.save();
-      ctx.globalCompositeOperation = 'soft-light';
+      ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = opacity;
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
@@ -225,12 +257,21 @@ export function applyCameraVarianceAndLut(
     ctx.drawImage(sourceCanvas, 0, 0, w, h);
   }
 
-  // Scanner LUT single pass.
-  if (preset !== 'none') {
-    const img = ctx.getImageData(0, 0, w, h);
-    applyScannerLut(img, preset);
-    ctx.putImageData(img, 0, 0);
+  // Final pass: scanner LUT + warm/cool white-balance tint + force opaque alpha.
+  const tint = v > 0 ? computeCameraTransform(pageIndex, config, w, h) : null;
+  const img = ctx.getImageData(0, 0, w, h);
+  if (preset !== 'none') applyScannerLut(img, preset);
+  const data = img.data;
+  const tintR = tint ? tint.tintR : 0;
+  const tintG = tint ? tint.tintG : 0;
+  const tintB = tint ? tint.tintB : 0;
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = clamp(Math.round(data[i] + tintR), 0, 255);
+    data[i + 1] = clamp(Math.round(data[i + 1] + tintG), 0, 255);
+    data[i + 2] = clamp(Math.round(data[i + 2] + tintB), 0, 255);
+    data[i + 3] = 255; // minAlpha === 255 guaranteed; no transparent corners
   }
+  ctx.putImageData(img, 0, 0);
 
   return out;
 }

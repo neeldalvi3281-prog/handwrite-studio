@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   color-scheme: dark;
   --bg: #0b0d12;
   --bg-soft: #0f1219;
@@ -31,7 +31,8 @@
 
 html,
 body {
-  height: 100%;
+  height: auto;
+  min-height: 100dvh;
 }
 
 body {
@@ -45,7 +46,9 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  overflow: hidden;
+  /* Unlock vertical page scroll; only prevent horizontal overflow. */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 button,
@@ -81,9 +84,13 @@ select {
 /* App shell                                                             */
 /* --------------------------------------------------------------------- */
 
-.app {
-  height: 100vh;
-  height: 100dvh;
+.app,
+.app-shell {
+  /* Not trapped in a fixed viewport height: let the page (body) scroll. */
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  /* no overflow lock here; body scrolls + hides horizontal overflow */
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
 }
@@ -96,7 +103,10 @@ select {
   border-bottom: 1px solid var(--line-soft);
   background: rgba(11, 13, 18, 0.82);
   backdrop-filter: blur(16px);
-  z-index: 5;
+  /* Pinned while scrolling; single row handled at desktop breakpoint. */
+  position: sticky;
+  top: 0;
+  z-index: 30;
 }
 
 .brand {
@@ -1224,15 +1234,19 @@ select {
 .studio-root {
   display: block;
   min-height: 0;
-  height: 100%;
+  height: auto;
+  /* allow the page (body) to scroll naturally vertically */
 }
 
-.studio {
+.studio,
+.workspace {
   display: grid;
-  grid-template-columns: 40% minmax(0, 60%);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: 14px;
   padding: 14px;
-  height: 100%;
+  padding-bottom: 48px;
+  height: auto;
   min-height: 0;
 }
 
@@ -1242,6 +1256,7 @@ select {
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+  min-width: 0;
   padding: 14px;
   border: 1px solid var(--line-soft);
   border-radius: 14px;
@@ -1366,20 +1381,40 @@ select {
   color: var(--muted);
 }
 
-.studio-stage {
+/* Preview stage. Fit = comfortable full-page height; manual zoom expands. */
+.preview-stage {
   position: relative;
-  flex: 1;
-  min-height: 160px;
+  flex: none;
+  width: 100%;
+  height: clamp(390px, 55dvh, 600px);
+  min-height: 460px;
   overflow: auto;
+  display: flex;
+  padding: 16px;
   cursor: default;
+  border-radius: 12px;
+  transition: height 180ms ease;
+  /* Center via margin:auto on the inner wrapper, NOT align/justify center
+     (which would clip the top/left edge into unreachable scroll space). */
 }
 
-.studio-stage[data-zoomed='true'] {
+.preview-stage.preview-stage--expanded {
+  height: calc(100dvh - 135px);
+  min-height: 560px;
+}
+
+.preview-stage[data-zoomed='true'] {
   cursor: grab;
 }
 
-.studio-stage[data-zoomed='true']:active {
+.preview-stage[data-zoomed='true']:active {
   cursor: grabbing;
+}
+
+/* Canvas wrapper centers via auto margins; never transform:scale(). */
+.preview-stage-inner {
+  margin: auto;
+  flex: none;
 }
 
 .studio-canvas {
@@ -1531,14 +1566,14 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1023px) {
   .studio {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
     min-height: 70vh;
   }
 
-  .studio-stage {
+  .preview-stage {
     min-height: 420px;
   }
 }
@@ -1971,3 +2006,57 @@ select {
 .cal-page-chip { height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,0.03); color: var(--text-dim); font-size: 11px; font-weight: 600; cursor: pointer; }
 .cal-page-chip.is-active { color: #cfe0ff; background: rgba(122,162,247,0.14); border-color: rgba(122,162,247,0.4); }
 .cal-page-chip:disabled { opacity: 0.42; cursor: not-allowed; }
+
+/* --------------------------------------------------------------------- */
+/* v1.3 Preview zoom layout: vertical flow + expandable preview stage     */
+/* --------------------------------------------------------------------- */
+
+.studio-drawer, .realism-panel { overflow: visible; height: auto; padding-bottom: 24px; }
+.studio-drawer-body { max-height: none; overflow: visible; }
+.realism-panel { overflow: visible; height: auto; padding-bottom: 24px; }
+
+/* Realism always sits below the preview box in the right column. */
+.studio-preview { min-width: 0; }
+
+@media (min-width: 1024px) {
+  /* Single-row header, 56px tall. */
+  .topbar {
+    height: 56px;
+    min-height: 56px;
+    max-height: 56px;
+    flex-wrap: nowrap;
+    align-items: center;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .topbar .toolbar { flex-wrap: nowrap; }
+  .topbar .toolbar-actions { flex-wrap: nowrap; }
+  .topbar .brand { flex: none; }
+
+  /* Truncate long template filenames so action buttons never wrap. */
+  #sheet-select {
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Keep everything on one row. */
+  .topbar-meta { flex: none; }
+
+  /* Two-column workspace; left editor stays put beside the enlarged sheet. */
+  .studio,
+  .workspace {
+    grid-template-columns: minmax(320px, 38%) 1fr;
+    align-items: start;
+    padding-bottom: 48px;
+  }
+
+  .studio-editor {
+    position: sticky;
+    top: 72px;
+    max-height: calc(100dvh - 88px);
+    overflow-y: auto;
+  }
+}

@@ -7,7 +7,7 @@ import type {
   SavedSheetTemplate,
 } from '../types';
 import { DEFAULT_REALISM_CONFIG } from '../types';
-import { clamp, containRect } from '../engine/canvas';
+import { clamp } from '../engine/canvas';
 import {
   FONT_CATALOG,
   getCatalogFont,
@@ -55,7 +55,23 @@ Q.2 Give two situations where a multithreaded design beats running several proce
 Ans: Threads share the connection pool and document buffers without copying them, so a threaded server avoids the per-request memory cost of forking. In the editor case, the indexing worker can read the same in-memory document as the UI and report progress through a shared queue, which keeps **typing latency low** without any inter-process serialisation.
 `;
 
-type ZoomLevel = 0 | 1 | 2 | 3; // 0 = fit-to-stage, otherwise a scale factor
+/** Preview zoom: `fit` keeps the whole sheet inside the stage; manual modes use a numeric scale. */
+type ZoomMode = 'fit' | number;
+
+/** Discrete manual zoom steps offered by `+` / `-`. */
+const ZOOM_STEPS: readonly number[] = [1, 1.25, 1.5, 2];
+
+/** Advance zoom mode by `delta` (+1 / -1), clamping to `fit` at the low end. */
+function stepZoomMode(current: ZoomMode, delta: number): ZoomMode {
+  if (current === 'fit') {
+    return delta > 0 ? ZOOM_STEPS[0] : 'fit';
+  }
+  const index = ZOOM_STEPS.indexOf(current);
+  if (delta > 0) {
+    return index < ZOOM_STEPS.length - 1 ? ZOOM_STEPS[index + 1] : ZOOM_STEPS[ZOOM_STEPS.length - 1];
+  }
+  return index > 0 ? ZOOM_STEPS[index - 1] : 'fit';
+}
 
 /* Lazily-loaded rendering pipeline + opentype.js, kept out of the boot bundle. */
 
@@ -261,7 +277,7 @@ export class Workspace {
 
   private pageIndex = 0;
   private pageCount = 1;
-  private zoomLevel: ZoomLevel = 0;
+  private zoomMode: ZoomMode = 'fit';
   private pageCanvas: HTMLCanvasElement | null = null;
   private displayedCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
 
@@ -279,7 +295,7 @@ export class Workspace {
     this.activeFontId = options.initialFontId ?? BUILT_IN_FONT_ID;
 
     const root = document.createElement('div');
-    root.className = 'studio';
+    root.className = 'studio workspace';
     root.innerHTML = `
       <section class="studio-editor" aria-label="Assignment editor">
         <header class="studio-editor-head">
@@ -324,15 +340,17 @@ export class Workspace {
           </div>
         </header>
 
-        <div class="studio-stage" data-stage>
-          <canvas class="studio-canvas" data-canvas aria-label="Handwritten page preview"></canvas>
+        <div class="preview-stage" data-stage>
+          <div class="preview-stage-inner" data-canvas-wrap>
+            <canvas class="studio-canvas" data-canvas aria-label="Handwritten page preview"></canvas>
+          </div>
           <div class="studio-empty" data-empty>
             <h3 data-empty-title>No sheet selected</h3>
             <p data-empty-message>Choose a sheet template in the top bar to start the preview.</p>
           </div>
         </div>
 
-        <div class="studio-drawer" data-drawer data-open="true">
+        <div class="studio-drawer realism-panel" data-drawer data-open="true">
           <button type="button" class="studio-drawer-toggle" data-drawer-toggle aria-expanded="true">
             <span>Realism</span>
             <span class="studio-drawer-summary" data-drawer-summary>Ballpoint · Seed 4219</span>
@@ -873,15 +891,15 @@ export class Workspace {
       }
     });
     const stepZoom = (delta: number): void => {
-      const next = Math.min(3, Math.max(0, this.zoomLevel + delta));
-      if (next === this.zoomLevel) return;
-      this.zoomLevel = next as ZoomLevel;
+      const next = stepZoomMode(this.zoomMode, delta);
+      if (next === this.zoomMode) return;
+      this.zoomMode = next;
       this.updateZoomButton();
       if (this.stage) this.stage.scrollTo(0, 0);
       this.scheduleDraw();
     };
     this.zoomButton.addEventListener('click', () => {
-      this.zoomLevel = 0;
+      this.zoomMode = 'fit';
       this.updateZoomButton();
       if (this.stage) this.stage.scrollTo(0, 0);
       this.scheduleDraw();
@@ -896,7 +914,7 @@ export class Workspace {
     let startScrollLeft = 0;
     let startScrollTop = 0;
     this.stage.addEventListener('mousedown', (event) => {
-      if (this.zoomLevel === 0) return;
+      if (this.zoomMode === 'fit') return;
       if (event.button !== 0) return;
       panning = true;
       startX = event.clientX;
@@ -1242,16 +1260,38 @@ export class Workspace {
     if (!pageCanvas) {
       return;
     }
+    const sheetW = Math.max(1, pageCanvas.width);
+    const sheetH = Math.max(1, pageCanvas.height);
+
+    // Expanded preview stage whenever in manual zoom (`zoomMode !== 'fit'`)
+    // or the effective scale already exceeds the fitted scale.
+    const manual = this.zoomMode !== 'fit';
+
+    // Stage padding is 16px on every side; reserve it before fitting.
+    const STAGE_PADDING = 16;
+    const setExpanded = (on: boolean): void => {
+      this.stage.classList.toggle('preview-stage--expanded', on);
+      this.stage.dataset.zoomed = on ? 'true' : 'false';
+    };
+    setExpanded(manual);
+
     const stageWidth = Math.max(1, this.stage.clientWidth);
     const stageHeight = Math.max(1, this.stage.clientHeight);
     if (stageWidth <= 1 || stageHeight <= 1) {
       return;
     }
 
-    const fit = this.zoomLevel === 0;
-    const scale = fit ? 1 : this.zoomLevel;
-    const cssWidth = fit ? stageWidth : Math.round(pageCanvas.width * scale);
-    const cssHeight = fit ? stageHeight : Math.round(pageCanvas.height * scale);
+    const availableW = Math.max(1, stageWidth - STAGE_PADDING * 2);
+    const availableH = Math.max(1, stageHeight - STAGE_PADDING * 2);
+    // fitScale: whole sheet visible, zero cropping, computed from live size.
+    const fitScale = clamp(Math.min(availableW / sheetW, availableH / sheetH), 0.01, 1000);
+
+    const effectiveScale = manual ? (this.zoomMode as number) : fitScale;
+    // Expand when manual zoom OR scale clearly above the fitted scale.
+    setExpanded(manual || effectiveScale > fitScale * 1.02);
+
+    const cssWidth = Math.max(1, Math.round(sheetW * effectiveScale));
+    const cssHeight = Math.max(1, Math.round(sheetH * effectiveScale));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
     const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
@@ -1260,6 +1300,7 @@ export class Workspace {
       this.canvas.width = pixelWidth;
       this.canvas.height = pixelHeight;
     }
+    // Explicit layout size; never CSS `transform: scale()`.
     this.canvas.style.width = `${cssWidth}px`;
     this.canvas.style.height = `${cssHeight}px`;
 
@@ -1267,41 +1308,22 @@ export class Workspace {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
-    let rect: { x: number; y: number; width: number; height: number };
-    if (fit) {
-      const padding = clamp(Math.round(Math.min(cssWidth, cssHeight) * 0.045), 14, 44);
-      const contained = containRect(
-        pageCanvas.width,
-        pageCanvas.height,
-        cssWidth - padding * 2,
-        cssHeight - padding * 2,
-      );
-      rect = {
-        x: contained.x + padding,
-        y: contained.y + padding,
-        width: contained.width,
-        height: contained.height,
-      };
-    } else {
-      rect = { x: 0, y: 0, width: cssWidth, height: cssHeight };
-    }
-
     ctx.save();
     ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
     ctx.shadowBlur = 32;
     ctx.shadowOffsetY = 12;
     ctx.fillStyle = '#070910';
-    ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+    ctx.fillRect(0, 0, cssWidth, cssHeight);
     ctx.restore();
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(pageCanvas, rect.x, rect.y, rect.width, rect.height);
+    ctx.drawImage(pageCanvas, 0, 0, cssWidth, cssHeight);
 
     ctx.save();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, rect.width - 1, rect.height - 1);
+    ctx.strokeRect(0.5, 0.5, cssWidth - 1, cssHeight - 1);
     ctx.restore();
   }
 
@@ -1328,16 +1350,16 @@ export class Workspace {
   }
 
   private updateZoomButton(): void {
-    const label = this.zoomLevel === 0 ? 'Fit' : `${this.zoomLevel}×`;
+    const fit = this.zoomMode === 'fit';
+    const label = fit ? 'Fit' : `${this.zoomMode}x`;
     this.zoomButton.textContent = label;
-    this.zoomButton.title =
-      this.zoomLevel === 0
-        ? 'Reset to fit-to-panel'
-        : 'Reset to fit-to-panel';
-    this.zoomButton.setAttribute('aria-pressed', String(this.zoomLevel !== 0));
-    this.zoomOutButton.disabled = this.zoomLevel === 0;
-    this.zoomInButton.disabled = this.zoomLevel >= 3;
-    this.stage.dataset.zoomed = this.zoomLevel === 0 ? 'false' : 'true';
+    this.zoomButton.title = 'Reset to fit-to-panel';
+    this.zoomButton.setAttribute('aria-pressed', String(!fit));
+    this.zoomOutButton.disabled = fit;
+    this.zoomInButton.disabled =
+      !fit && (this.zoomMode as number) >= ZOOM_STEPS[ZOOM_STEPS.length - 1];
+    this.stage.dataset.zoomed = fit ? 'false' : 'true';
+    this.stage.classList.toggle('preview-stage--expanded', !fit);
   }
 
   private showEmpty(title: string, message: string): void {
