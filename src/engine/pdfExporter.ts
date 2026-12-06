@@ -16,12 +16,31 @@ import { mulberry32 } from './prng';
  * the initial bundle. `{ type: 'cancel' }` is forwarded to the worker.
  */
 
-export interface PdfExportInput {
+export interface PdfSheetPage {
   sheetBitmap: ImageBitmap;
   calibration: PageCalibration;
+}
+
+export interface PdfExportInput {
+  /** Single-sheet convenience fields (backward compatible). */
+  sheetBitmap?: ImageBitmap;
+  calibration?: PageCalibration;
+  /** Multi-page sheet set; page i uses sheetPages[i % sheetPages.length]. */
+  sheetPages?: PdfSheetPage[];
   pages: PageLayout[];
   fontBuffer: ArrayBuffer;
   realism: RealismConfig;
+}
+
+/** Resolves the sheet set, accepting either the single-sheet or set form. */
+function resolveSheetPages(input: PdfExportInput): PdfSheetPage[] {
+  if (input.sheetPages && input.sheetPages.length > 0) {
+    return input.sheetPages;
+  }
+  if (input.sheetBitmap && input.calibration) {
+    return [{ sheetBitmap: input.sheetBitmap, calibration: input.calibration }];
+  }
+  return [];
 }
 
 export interface PdfExportProgress {
@@ -115,18 +134,22 @@ function exportViaWorker(
       reject(new Error('PDF export worker message could not be deserialized.'));
     });
 
-    // Transfer the sheet bitmap + font buffer to the worker (no copy).
+    // Transfer every sheet bitmap + the font buffer to the worker (no copy).
+    const sheetPages = resolveSheetPages(input);
     const fontCopy = input.fontBuffer.slice(0);
+    const transferList: Transferable[] = [fontCopy];
+    for (const sheetPage of sheetPages) {
+      transferList.push(sheetPage.sheetBitmap);
+    }
     worker.postMessage(
       {
         type: 'export',
-        sheetBitmap: input.sheetBitmap,
-        calibration: input.calibration,
+        sheetPages,
         pages: input.pages,
         fontBuffer: fontCopy,
         realism: input.realism,
       },
-      [input.sheetBitmap, fontCopy],
+      transferList,
     );
   });
 }
@@ -161,35 +184,48 @@ async function exportMainThread(
   input: PdfExportInput,
   onProgress?: PdfProgressCallback,
 ): Promise<Blob> {
-  const { calibration, pages, fontBuffer, realism, sheetBitmap } = input;
-  const width = Math.max(1, Math.round(calibration.imageWidth));
-  const height = Math.max(1, Math.round(calibration.imageHeight));
+  const sheetPages = resolveSheetPages(input);
+  const pages = input.pages;
   const total = Math.max(1, pages.length);
+  const first = sheetPages[0];
+  if (!first) {
+    throw new Error('No sheet is available to export.');
+  }
 
   const { jsPDF } = await import('jspdf');
   const opentype = await import('opentype.js');
-  const font: Font = opentype.parse(fontBuffer);
+  const font: Font = opentype.parse(input.fontBuffer);
 
-  const aspect = width / height;
+  const aspect = first.calibration.imageWidth / first.calibration.imageHeight;
   const pageWidthMm = 210;
   const pageHeightMm = pageWidthMm / aspect;
   const doc = new jsPDF({ unit: 'mm', format: [pageWidthMm, pageHeightMm], orientation: 'portrait' });
 
-  const { canvas } = createFallbackCanvas(width, height);
-  const quality = clamp01(realism.jpegQuality);
+  const quality = clamp01(input.realism.jpegQuality);
+  let canvas: AnyCanvas | null = null;
 
   for (let pageIndex = 0; pageIndex < total; pageIndex += 1) {
+    const sheetPage = sheetPages[pageIndex % sheetPages.length];
+    const width = Math.max(1, Math.round(sheetPage.calibration.imageWidth));
+    const height = Math.max(1, Math.round(sheetPage.calibration.imageHeight));
+    if (!canvas) {
+      canvas = createFallbackCanvas(width, height).canvas;
+    } else if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+
     renderPageComposite({
       target: canvas,
-      sheet: sheetBitmap,
-      calibration,
+      sheet: sheetPage.sheetBitmap,
+      calibration: sheetPage.calibration,
       layout: pages[pageIndex] ?? { pageIndex, lines: [] },
       font,
-      realism,
-      pageSeed: pageSeed(realism.seed, pageIndex),
+      realism: input.realism,
+      pageSeed: pageSeed(input.realism.seed, pageIndex),
     });
 
-    const variedCanvas = applyCameraVarianceAndLut(canvas, pageIndex, realism);
+    const variedCanvas = applyCameraVarianceAndLut(canvas, pageIndex, input.realism);
     const blob = await jpegFromCanvas(variedCanvas, canvas, quality);
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const dataUrl = bufferToDataUrl(bytes, 'image/jpeg');

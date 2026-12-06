@@ -5,6 +5,23 @@
  * between the sheet engine, calibration UI and (from Milestone 2) the renderer.
  */
 
+/** How an uploaded sheet photo is rendered. */
+export type SheetRenderMode = 'overlay' | 'crop';
+
+/** One page-border corner in original-photo pixel coordinates. */
+export interface PageCornerPoint {
+  x: number;
+  y: number;
+}
+
+/** The four page-border corners in original-photo pixel coordinates. */
+export interface PageCornerQuad {
+  topLeft: PageCornerPoint;
+  topRight: PageCornerPoint;
+  bottomRight: PageCornerPoint;
+  bottomLeft: PageCornerPoint;
+}
+
 export interface PageCalibration {
   id: string;
   name: string;
@@ -16,12 +33,21 @@ export interface PageCalibration {
   marginXPx: number; // Vertical margin X coordinate
   rightPaddingPx: number; // Distance from right edge where wrapping stops
   headerZoneBottomPx: number; // Y boundary above which text will not auto-flow
+  /** 'overlay' keeps the original photo; 'crop' flattens. Defaults to 'crop'. */
+  renderMode?: SheetRenderMode;
+  /** 4 page-border corners in original photo coords (overlay mode). */
+  pageQuad?: PageCornerQuad;
+  /** Flat coordinate space dimensions used for overlay geometry. */
+  flatWidth?: number;
+  flatHeight?: number;
 }
 
 export interface SavedSheetTemplate {
   calibration: PageCalibration;
   imageBlob: Blob;
   isBuiltIn?: boolean;
+  /** Multi-page uploads; page i maps to pages[i % pages.length]. */
+  pages?: Array<{ imageBlob: Blob; calibration: PageCalibration }>;
 }
 
 export interface RealismConfig {

@@ -683,17 +683,20 @@ export function detectCalibration(
 export function normalizeCalibration(input: PageCalibration): PageCalibration {
   const imageWidth = Math.max(1, Math.round(input.imageWidth));
   const imageHeight = Math.max(1, Math.round(input.imageHeight));
-  const lineHeightPx = clamp(roundTo(input.lineHeightPx, 1), 4, Math.max(4, imageHeight / 4));
-  const topOffsetPx = clamp(roundTo(input.topOffsetPx, 1), 0, Math.max(0, imageHeight - lineHeightPx));
-  const rightPaddingPx = clamp(Math.round(input.rightPaddingPx), 0, Math.max(0, imageWidth - 2));
+  // Overlay mode writes in flat space; clamp geometry to it when present.
+  const flatWidth = Math.max(1, Math.round(input.flatWidth ?? imageWidth));
+  const flatHeight = Math.max(1, Math.round(input.flatHeight ?? imageHeight));
+  const lineHeightPx = clamp(roundTo(input.lineHeightPx, 1), 4, Math.max(4, flatHeight / 4));
+  const topOffsetPx = clamp(roundTo(input.topOffsetPx, 1), 0, Math.max(0, flatHeight - lineHeightPx));
+  const rightPaddingPx = clamp(Math.round(input.rightPaddingPx), 0, Math.max(0, flatWidth - 2));
   const marginXPx = clamp(
     Math.round(input.marginXPx),
     0,
-    Math.max(0, imageWidth - rightPaddingPx - 1),
+    Math.max(0, flatWidth - rightPaddingPx - 1),
   );
   const maxLines = Math.max(
     1,
-    Math.floor((imageHeight - topOffsetPx - lineHeightPx * 0.15) / lineHeightPx) + 1,
+    Math.floor((flatHeight - topOffsetPx - lineHeightPx * 0.15) / lineHeightPx) + 1,
   );
   const lineCount = clamp(Math.round(input.lineCount), 1, maxLines);
   const headerZoneBottomPx = clamp(Math.round(input.headerZoneBottomPx), 0, topOffsetPx);
@@ -714,10 +717,12 @@ export function normalizeCalibration(input: PageCalibration): PageCalibration {
 
 /** Maximum writable line count for the current page geometry. */
 export function maxLineCount(calibration: PageCalibration): number {
+  // Overlay mode lays text out in flat space, so clamp to flatHeight when known.
+  const height = calibration.flatHeight ?? calibration.imageHeight;
   return Math.max(
     1,
     Math.floor(
-      (calibration.imageHeight - calibration.topOffsetPx - calibration.lineHeightPx * 0.15) /
+      (height - calibration.topOffsetPx - calibration.lineHeightPx * 0.15) /
         calibration.lineHeightPx,
     ) + 1,
   );

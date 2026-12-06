@@ -19,10 +19,18 @@ import { mulberry32 } from '../engine/prng';
  * Single-canvas streaming keeps RAM flat (~40–60 MB even for 50 pages).
  */
 
-export interface PdfWorkerExportRequest {
-  type: 'export';
+export interface PdfWorkerSheetPage {
   sheetBitmap: ImageBitmap;
   calibration: PageCalibration;
+}
+
+export interface PdfWorkerExportRequest {
+  type: 'export';
+  /** Multi-page sheet set (preferred). */
+  sheetPages?: PdfWorkerSheetPage[];
+  /** Single-sheet backward-compatible fields. */
+  sheetBitmap?: ImageBitmap;
+  calibration?: PageCalibration;
   pages: PageLayout[];
   fontBuffer: ArrayBuffer;
   realism: RealismConfig;
@@ -38,7 +46,6 @@ export type PdfWorkerOutgoing =
 const ctx = self as unknown as Worker;
 
 let cancelled = false;
-let sheetBitmap: ImageBitmap | null = null;
 let reusable: OffscreenCanvas | null = null;
 
 function post(message: PdfWorkerOutgoing, transfer?: Transferable[]): void {
@@ -71,12 +78,20 @@ function ensureCanvas(width: number, height: number): OffscreenCanvas {
 
 async function runExport(req: PdfWorkerExportRequest): Promise<void> {
   cancelled = false;
-  const { calibration, pages, fontBuffer, realism } = req;
-  const width = Math.max(1, Math.round(calibration.imageWidth));
-  const height = Math.max(1, Math.round(calibration.imageHeight));
-  const total = Math.max(1, pages.length);
+  const sheetPages: PdfWorkerSheetPage[] =
+    req.sheetPages && req.sheetPages.length > 0
+      ? req.sheetPages
+      : req.sheetBitmap && req.calibration
+        ? [{ sheetBitmap: req.sheetBitmap, calibration: req.calibration }]
+        : [];
+  const first = sheetPages[0];
+  if (!first) {
+    post({ type: 'error', message: 'No sheet is available to export.' });
+    return;
+  }
 
-  sheetBitmap = req.sheetBitmap;
+  const { pages, fontBuffer, realism } = req;
+  const total = Math.max(1, pages.length);
 
   // lazily loaded inside the worker only
   const [{ jsPDF }, opentype] = await Promise.all([
@@ -92,23 +107,27 @@ async function runExport(req: PdfWorkerExportRequest): Promise<void> {
     return;
   }
 
-  // Match sheet aspect ratio; A4-ish width 210mm.
-  const aspect = width / height;
+  // Match the first sheet's aspect ratio; A4-ish width 210mm.
+  const aspect = first.calibration.imageWidth / first.calibration.imageHeight;
   const pageWidthMm = 210;
   const pageHeightMm = pageWidthMm / aspect;
   const doc = new jsPDF({ unit: 'mm', format: [pageWidthMm, pageHeightMm], orientation: 'portrait' });
 
-  const canvas = ensureCanvas(width, height);
   const quality = clamp01(realism.jpegQuality);
 
   for (let pageIndex = 0; pageIndex < total; pageIndex += 1) {
     if (cancelled) return;
 
+    const sheetPage = sheetPages[pageIndex % sheetPages.length];
+    const width = Math.max(1, Math.round(sheetPage.calibration.imageWidth));
+    const height = Math.max(1, Math.round(sheetPage.calibration.imageHeight));
+    const canvas = ensureCanvas(width, height);
+
     // 1. render composite onto the single reusable canvas
     renderPageComposite({
       target: canvas,
-      sheet: sheetBitmap,
-      calibration,
+      sheet: sheetPage.sheetBitmap,
+      calibration: sheetPage.calibration,
       layout: pages[pageIndex] ?? { pageIndex, lines: [] },
       font,
       realism,

@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test:detector": "node scripts/detector-check.ts",
+    "test:homography": "node scripts/homography-check.ts",
     "tauri": "tauri"
   },
   "dependencies": {

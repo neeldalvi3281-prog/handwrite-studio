@@ -123,3 +123,10 @@ export type DocumentBlock =
 2. **Sheet Calibration Modal (`CalibrationModal.ts`):** Upload photo, flatten via `scanic` (with manual 4-corner drag fallback), adjust green line / red margin / header overlays via 60 FPS sliders, and save template to IndexedDB.
 3. **Custom Font Studio Modal (`FontStudioModal.ts`):** Download printable 1-page grid PDF, upload filled grid photo, preview traced glyphs (`image-filter-js` + `vtracer-wasm`/`imagetracerjs`), and compile/save `.otf` font locally.
 4. **Export Progress Bar:** Non-blocking Worker-driven progress bar saving directly via browser download (dev) or Tauri native save dialog (desktop).
+
+## v1.2 — Original-Photo Overlay Writing
+- **FR-1.2:** Uploaded photos default to `renderMode: 'overlay'` — the original photo is kept and handwriting is warped into the detected page quad. `renderMode: 'crop'` (Crop & Flatten Scan) remains optional.
+- **FR-1.4:** Calibration modal supports single or multiple photos; multi-photo templates persist `pages[]` and page i renders on `pages[i % pages.length]`.
+- New `PageCalibration` fields: `renderMode`, `pageQuad`, `flatWidth`, `flatHeight`.
+- New worker-safe homography engine and `detectPageBorders` scanner entry point.
+- Default `cameraVariance = 0.5`.

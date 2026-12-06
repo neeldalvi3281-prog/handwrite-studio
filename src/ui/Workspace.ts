@@ -249,7 +249,7 @@ export class Workspace {
   private activeFontId: string;
 
   private template: SavedSheetTemplate | null = null;
-  private bitmap: ImageBitmap | null = null;
+  private bitmaps: ImageBitmap[] = [];
   private sheetToken = 0;
 
   private fonts: SavedFontProfile[] = [];
@@ -523,13 +523,20 @@ export class Workspace {
     const token = ++this.sheetToken;
     this.showEmpty('Loading sheet…', 'Decoding the paper texture for the preview.');
     try {
-      const bitmap = await createImageBitmap(template.imageBlob);
+      const sources =
+        template.pages && template.pages.length > 0
+          ? template.pages
+          : [{ imageBlob: template.imageBlob, calibration: template.calibration }];
+      const bitmaps: ImageBitmap[] = [];
+      for (const source of sources) {
+        bitmaps.push(await createImageBitmap(source.imageBlob));
+      }
       if (this.destroyed || token !== this.sheetToken) {
-        bitmap.close();
+        bitmaps.forEach((decoded) => decoded.close());
         return;
       }
-      this.bitmap?.close();
-      this.bitmap = bitmap;
+      this.bitmaps.forEach((previous) => previous.close());
+      this.bitmaps = bitmaps;
       this.pageIndex = clamp(this.pageIndex, 0, Math.max(0, this.pageCount - 1));
       this.updatePager();
       this.emitDraft();
@@ -538,8 +545,8 @@ export class Workspace {
       if (this.destroyed || token !== this.sheetToken) {
         return;
       }
-      this.bitmap?.close();
-      this.bitmap = null;
+      this.bitmaps.forEach((previous) => previous.close());
+      this.bitmaps = [];
       const message = error instanceof Error ? error.message : String(error);
       this.status(`Could not open that sheet image: ${message}`, 'error');
       this.showEmpty('Sheet unavailable', 'The selected sheet image could not be decoded.');
@@ -572,8 +579,8 @@ export class Workspace {
     this.resizeObserver = null;
     this.fontPicker?.destroy();
     this.fontPicker = null;
-    this.bitmap?.close();
-    this.bitmap = null;
+    this.bitmaps.forEach((previous) => previous.close());
+    this.bitmaps = [];
     this.pageCanvas = null;
     this.font = null;
     this.parsedFonts.clear();
@@ -1105,8 +1112,8 @@ export class Workspace {
     }
 
     const template = this.template;
-    const bitmap = this.bitmap;
-    if (!template || !bitmap) {
+    const bitmaps = this.bitmaps;
+    if (!template || bitmaps.length === 0) {
       this.pageCanvas = null;
       this.pageCount = 1;
       this.pageIndex = 0;
@@ -1131,7 +1138,10 @@ export class Workspace {
       return;
     }
 
-    const calibration = template.calibration;
+    const calibrations =
+      template.pages && template.pages.length > 0
+        ? template.pages.map((page) => page.calibration)
+        : [template.calibration];
     let pipeline: RenderPipeline;
     try {
       pipeline = await loadPipeline();
@@ -1146,7 +1156,7 @@ export class Workspace {
     try {
       pages = pipeline.layoutDocument({
         text: this.text,
-        calibration,
+        calibration: calibrations,
         realism: this.realism,
         font,
       });
@@ -1162,8 +1172,10 @@ export class Workspace {
     const layout: PageLayout =
       pages[this.pageIndex] ?? { pageIndex: this.pageIndex, lines: [] };
 
-    const width = Math.max(1, Math.round(calibration.imageWidth));
-    const height = Math.max(1, Math.round(calibration.imageHeight));
+    const pageCal = calibrations[this.pageIndex % calibrations.length];
+    const sheetBitmap = bitmaps[this.pageIndex % bitmaps.length];
+    const width = Math.max(1, Math.round(pageCal.imageWidth));
+    const height = Math.max(1, Math.round(pageCal.imageHeight));
     let pageCanvas = this.pageCanvas;
     if (!pageCanvas || pageCanvas.width !== width || pageCanvas.height !== height) {
       pageCanvas = document.createElement('canvas');
@@ -1182,8 +1194,8 @@ export class Workspace {
     try {
       pipeline.renderPageComposite({
         target: pageCanvas,
-        sheet: bitmap,
-        calibration,
+        sheet: sheetBitmap,
+        calibration: pageCal,
         layout,
         font,
         realism: this.realism,
@@ -1342,21 +1354,33 @@ export class Workspace {
 
   async exportPdf(onProgress?: (progress: { current: number; total: number }) => void): Promise<Blob> {
     const template = this.template;
-    if (!template || !this.bitmap) throw new Error('No sheet is active.');
+    if (!template || this.bitmaps.length === 0) throw new Error('No sheet is active.');
     if (!this.font) throw new Error('No handwriting font is loaded.');
-    const calibration = template.calibration;
+    const calibrations =
+      template.pages && template.pages.length > 0
+        ? template.pages.map((page) => page.calibration)
+        : [template.calibration];
     const pipeline = await loadPipeline();
     const pages = pipeline.layoutDocument({
       text: this.text,
-      calibration,
+      calibration: calibrations,
       realism: this.realism,
       font: this.font,
     });
     const fontBuffer = await this.resolveActiveFontBuffer();
-    const sheetBitmap = await createImageBitmap(template.imageBlob);
+    const sources =
+      template.pages && template.pages.length > 0
+        ? template.pages
+        : [{ imageBlob: template.imageBlob, calibration: template.calibration }];
+    const sheetPages = await Promise.all(
+      sources.map(async (source) => ({
+        sheetBitmap: await createImageBitmap(source.imageBlob),
+        calibration: source.calibration,
+      })),
+    );
     const { exportPdf } = await import('../engine/pdfExporter');
     return exportPdf(
-      { sheetBitmap, calibration, pages, fontBuffer, realism: { ...this.realism } },
+      { sheetPages, pages, fontBuffer, realism: { ...this.realism } },
       onProgress,
     );
   }

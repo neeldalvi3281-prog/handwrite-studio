@@ -6,7 +6,7 @@ import {
   loadDraft,
   saveDraft,
 } from './storage/db';
-import { CalibrationModal, type CalibrationMode } from './ui/CalibrationModal';
+import type { CalibrationMode } from './ui/CalibrationModal';
 import { Workspace } from './ui/Workspace';
 import { savePdf } from './storage/fileSave';
 
@@ -203,37 +203,45 @@ async function loadLibrary(): Promise<void> {
   }
 }
 
-function openCalibration(mode: CalibrationMode): void {
+async function openCalibration(mode: CalibrationMode): Promise<void> {
   if (modalOpen) {
     return;
   }
   modalOpen = true;
   updateButtons();
-  const modal = new CalibrationModal({
-    mode,
-    onSaved: (template) => {
-      const index = templates.findIndex(
-        (entry) => entry.calibration.id === template.calibration.id,
-      );
-      if (index >= 0) {
-        templates[index] = template;
-      } else {
-        templates = [...templates, template];
-      }
-      renderSelect();
-      void activate(template.calibration.id);
-      toast(
-        mode.kind === 'upload' ? 'Assignment sheet added.' : 'Sheet calibration saved.',
-        'success',
-      );
-    },
-    onClose: () => {
-      modalOpen = false;
-      updateButtons();
-    },
-    notify: (message, tone) => toast(message, tone ?? 'info'),
-  });
-  modal.open();
+  try {
+    const { CalibrationModal } = await import('./ui/CalibrationModal');
+    const modal = new CalibrationModal({
+      mode,
+      onSaved: (template) => {
+        const index = templates.findIndex(
+          (entry) => entry.calibration.id === template.calibration.id,
+        );
+        if (index >= 0) {
+          templates[index] = template;
+        } else {
+          templates = [...templates, template];
+        }
+        renderSelect();
+        void activate(template.calibration.id);
+        toast(
+          mode.kind === 'upload' ? 'Assignment sheet added.' : 'Sheet calibration saved.',
+          'success',
+        );
+      },
+      onClose: () => {
+        modalOpen = false;
+        updateButtons();
+      },
+      notify: (message, tone) => toast(message, tone ?? 'info'),
+    });
+    modal.open();
+  } catch (error) {
+    modalOpen = false;
+    updateButtons();
+    const message = error instanceof Error ? error.message : String(error);
+    toast(`Could not open the sheet studio: ${message}`, 'error');
+  }
 }
 
 async function handleDelete(): Promise<void> {
@@ -274,16 +282,21 @@ async function handleDelete(): Promise<void> {
   }
 }
 
-function handleUploadFile(file: File): void {
-  if (file.size === 0) {
-    toast('That file is empty.', 'error');
+function handleUploadFiles(files: File[]): void {
+  if (files.length === 0) {
     return;
   }
-  if (file.type && !file.type.startsWith('image/')) {
-    toast('Choose an image file (JPEG, PNG or WebP).', 'error');
-    return;
+  for (const file of files) {
+    if (file.size === 0) {
+      toast('One of those files is empty.', 'error');
+      return;
+    }
+    if (file.type && !file.type.startsWith('image/')) {
+      toast('Choose image files (JPEG, PNG or WebP).', 'error');
+      return;
+    }
   }
-  openCalibration({ kind: 'upload', file });
+  void openCalibration({ kind: 'upload', files });
 }
 
 function bindUi(): void {
@@ -301,7 +314,7 @@ function bindUi(): void {
   calibrateButton.addEventListener('click', () => {
     const template = getActiveTemplate();
     if (template) {
-      openCalibration({ kind: 'calibrate', template });
+      void openCalibration({ kind: 'calibrate', template });
     }
   });
 
@@ -310,10 +323,10 @@ function bindUi(): void {
   });
 
   uploadInput.addEventListener('change', () => {
-    const file = uploadInput.files?.[0];
+    const files = uploadInput.files ? Array.from(uploadInput.files) : [];
     uploadInput.value = '';
-    if (file) {
-      handleUploadFile(file);
+    if (files.length > 0) {
+      handleUploadFiles(files);
     }
   });
 

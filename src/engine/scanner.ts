@@ -1,5 +1,7 @@
 import type { CornerPoints, Point, ScannerResult } from 'scanic';
+import type { PageCornerQuad } from '../types';
 import { clamp, createCanvas, scaleCanvasToMax } from './canvas';
+import { estimateFlatDimensions, warpQuadToFlat } from './homography';
 
 /**
  * Lazy-loaded perspective scanner (FR-1.2).
@@ -461,4 +463,82 @@ export function warpPerspective(
 
   ctx.putImageData(output, 0, 0);
   return canvas;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Uncropped border detection (v1.2 overlay mode)                           */
+/* ------------------------------------------------------------------------- */
+
+export interface BorderOutcome {
+  /** The untouched original photo, never modified. */
+  originalCanvas: HTMLCanvasElement;
+  /** A temporary flat-space canvas used only for ruled-line detection. */
+  flatCanvas: HTMLCanvasElement;
+  corners: CornerPoints;
+  flatWidth: number;
+  flatHeight: number;
+  confidence: number | null;
+  usedFallback: boolean;
+}
+
+export function cornersToQuad(corners: CornerPoints): PageCornerQuad {
+  return {
+    topLeft: { x: corners.topLeft.x, y: corners.topLeft.y },
+    topRight: { x: corners.topRight.x, y: corners.topRight.y },
+    bottomRight: { x: corners.bottomRight.x, y: corners.bottomRight.y },
+    bottomLeft: { x: corners.bottomLeft.x, y: corners.bottomLeft.y },
+  };
+}
+
+/**
+ * Locates the 4 page-border corners on the untouched original photo using
+ * `scanic` (lazy) and returns a temporary flat canvas for line detection.
+ * Falls back to a validated 4%-inset quad if detection fails.
+ */
+export async function detectPageBorders(
+  sourceCanvas: HTMLCanvasElement,
+): Promise<BorderOutcome> {
+  const width = sourceCanvas.width;
+  const height = sourceCanvas.height;
+  let corners: CornerPoints = defaultCorners(width, height, 0.04);
+  let confidence: number | null = null;
+  let usedFallback = true;
+
+  try {
+    const scanic = await loadScanic();
+    const result = await scanic.scanDocument(sourceCanvas, {
+      mode: 'detect',
+      maxProcessingDimension: 1800,
+      minDocumentCoverageRatio: 0.12,
+      minDetectionConfidence: 0.35,
+    });
+    if (result.corners) {
+      const problem = validateCorners(result.corners, width, height);
+      if (!problem && result.success) {
+        corners = result.corners;
+        confidence = typeof result.confidence === 'number' ? result.confidence : null;
+        usedFallback = false;
+      }
+    }
+  } catch {
+    // Keep the 4%-inset fallback quad.
+  }
+
+  const dims = estimateFlatDimensions(cornersToQuad(corners), MAX_FLATTEN_SIDE);
+  const flatCanvas = warpQuadToFlat(
+    sourceCanvas,
+    cornersToQuad(corners),
+    dims.width,
+    dims.height,
+  ) as HTMLCanvasElement;
+
+  return {
+    originalCanvas: sourceCanvas,
+    flatCanvas,
+    corners,
+    flatWidth: dims.width,
+    flatHeight: dims.height,
+    confidence,
+    usedFallback,
+  };
 }

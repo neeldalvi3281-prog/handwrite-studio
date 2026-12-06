@@ -70,3 +70,11 @@ handwrite-studio/
 * **Milestone 2:** `marked` + `canvas-txt` incremental parser/paginator, `opentype.js` Bézier perturbation, `simplex-noise` drift & dry-skip mask, `roughjs` underlines & scratch-outs, `Multiply` blending, and split-screen live preview workspace.
 * **Milestone 3:** Composite-first overscan tilt/zoom/lighting variance, 256-entry scanner LUT, `OffscreenCanvas` Web Worker streaming `jspdf` export, and lazy-loaded Custom Font Studio (`image-filter-js` + `vtracer-wasm`/`imagetracerjs` + `opentype.js`).
 * **Milestone 4:** Wrap `dist/` in Tauri 2.x with native file save dialogs and run a 50-page memory/speed stress test.
+
+## v1.2 — Original-Photo Overlay Writing
+- New `SheetRenderMode` ('overlay' | 'crop'). Uploaded photos default to **overlay**: the original photo (desk, borders, shadows) is preserved and flat handwriting is perspective-warped into the detected page quad via a pure-TS homography, then multiplied so paper grain bleeds through.
+- **Crop & Flatten Scan** remains available as an optional mode that flattens the photo.
+- Multi-page photo uploads: a `SavedSheetTemplate` may carry `pages[]` of `{ imageBlob, calibration }`; document page i maps to `pages[i % pages.length]`.
+- FR-1.2 and FR-1.4 now document overlay as the default and multi-page uploads.
+- Default `cameraVariance = 0.5`.
+- New worker-safe homography module and `detectPageBorders` in the scanner.

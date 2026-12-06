@@ -28,7 +28,7 @@ import { hashString } from './prng';
 
 export interface LayoutDocumentInput {
   text: string;
-  calibration: PageCalibration;
+  calibration: PageCalibration | PageCalibration[];
   realism: RealismConfig;
   font: Font;
 }
@@ -872,12 +872,27 @@ function makeCacheKey(
   ]);
 }
 
-export function layoutDocument(input: LayoutDocumentInput): PageLayout[] {
-  const { text, calibration, realism, font } = input;
+export interface PageGeom {
+  imageWidth: number;
+  marginXPx: number;
+  rightPaddingPx: number;
+  topOffsetPx: number;
+  lineHeightPx: number;
+  slots: number;
+  baseFontSize: number;
+  headingFontSize: number;
+  indentStep: number;
+  writableWidth: number;
+  marginTagX: number;
+}
 
-  const imageWidth = Number.isFinite(calibration.imageWidth)
-    ? calibration.imageWidth
-    : 0;
+/** Derives all per-page geometry, honouring overlay-mode flat dimensions. */
+function derivePageGeom(
+  calibration: PageCalibration,
+  fontScale: number,
+): PageGeom {
+  const flatWidth = calibration.flatWidth ?? calibration.imageWidth;
+  const imageWidth = Number.isFinite(flatWidth) ? flatWidth : 0;
   const marginXPx = Number.isFinite(calibration.marginXPx)
     ? calibration.marginXPx
     : 0;
@@ -891,10 +906,6 @@ export function layoutDocument(input: LayoutDocumentInput): PageLayout[] {
     Number.isFinite(calibration.lineHeightPx) && calibration.lineHeightPx > 0
       ? calibration.lineHeightPx
       : 44;
-
-  const fontScale = Number.isFinite(realism.fontScale)
-    ? realism.fontScale
-    : 1;
   const baseFontSize = Math.max(
     9,
     Math.round(lineHeightPx * 0.62 * fontScale),
@@ -911,14 +922,36 @@ export function layoutDocument(input: LayoutDocumentInput): PageLayout[] {
     MIN_WRITABLE_WIDTH,
     imageWidth - rightPaddingPx - (marginXPx + 12),
   );
-  const marginTagX = marginXPx - 8;
-  const fontId = fontIdentity(font);
-  const pageSlots = Math.max(
+  const slots = Math.max(
     1,
     Math.round(
       Number.isFinite(calibration.lineCount) ? calibration.lineCount : 1,
     ),
   );
+  return {
+    imageWidth,
+    marginXPx,
+    rightPaddingPx,
+    topOffsetPx,
+    lineHeightPx,
+    slots,
+    baseFontSize,
+    headingFontSize,
+    indentStep,
+    writableWidth,
+    marginTagX: marginXPx - 8,
+  };
+}
+
+export function layoutDocument(input: LayoutDocumentInput): PageLayout[] {
+  const { text, calibration, realism, font } = input;
+  const calibrations = Array.isArray(calibration) ? calibration : [calibration];
+  const fontScale = Number.isFinite(realism.fontScale)
+    ? realism.fontScale
+    : 1;
+  const fontId = fontIdentity(font);
+  const geomFor = (pageIndex: number): PageGeom =>
+    derivePageGeom(calibrations[pageIndex % calibrations.length], fontScale);
 
   const blocks = parseDocument(text);
   const pages: PageLayout[] = [{ pageIndex: 0, lines: [] }];
@@ -926,69 +959,110 @@ export function layoutDocument(input: LayoutDocumentInput): PageLayout[] {
   let lineIndex = 0;
 
   blocks.forEach((block, blockIndex) => {
-    const isHeading = block.type === 'heading';
-    const fontSizePx = isHeading ? headingFontSize : baseFontSize;
-    const inkHex = isHeading
-      ? realism.headingInkHex
-      : realism.primaryInkHex;
-    const indentLevel = isHeading ? 0 : block.indentLevel;
-    const x = marginXPx + 12 + indentLevel * indentStep;
-    const cacheKey = makeCacheKey(
-      block,
-      fontId,
-      fontScale,
-      writableWidth,
-      fontSizePx,
-      indentLevel,
-      inkHex,
-      x,
-    );
+    let remaining: DocumentBlock = block;
 
-    let cached = layoutCache.get(cacheKey);
-    if (!cached) {
-      const wrapped = wrapBlock(block, writableWidth, fontSizePx, font);
-      cached = wrapped.map((line) => ({
-        pageIndex: 0,
-        lineIndex: 0,
-        x,
-        y: 0,
-        text: line.text,
-        runs: line.runs,
+    for (;;) {
+      const geom = geomFor(pageIndex);
+      const isHeading = remaining.type === 'heading';
+      const fontSizePx = isHeading ? geom.headingFontSize : geom.baseFontSize;
+      const inkHex = isHeading
+        ? realism.headingInkHex
+        : realism.primaryInkHex;
+      const indentLevel =
+        remaining.type === 'heading' ? 0 : remaining.indentLevel;
+      const x = geom.marginXPx + 12 + indentLevel * geom.indentStep;
+      const cacheKey = makeCacheKey(
+        remaining,
+        fontId,
+        fontScale,
+        geom.writableWidth,
         fontSizePx,
-        inkHex,
-        underline: isHeading,
         indentLevel,
-        seedOffset: 0,
-      }));
-      layoutCache.set(cacheKey, cached);
-    }
+        inkHex,
+        x,
+      );
 
-    for (let wrappedIndex = 0; wrappedIndex < cached.length; wrappedIndex += 1) {
-      if (lineIndex >= pageSlots) {
-        pageIndex += 1;
-        lineIndex = 0;
-        pages.push({ pageIndex, lines: [] });
+      let cached = layoutCache.get(cacheKey);
+      if (!cached) {
+        const wrapped = wrapBlock(
+          remaining,
+          geom.writableWidth,
+          fontSizePx,
+          font,
+        );
+        cached = wrapped.map((line) => ({
+          pageIndex: 0,
+          lineIndex: 0,
+          x,
+          y: 0,
+          text: line.text,
+          runs: line.runs,
+          fontSizePx,
+          inkHex,
+          underline: isHeading,
+          indentLevel,
+          seedOffset: 0,
+        }));
+        layoutCache.set(cacheKey, cached);
       }
 
-      // Clone the cached template so pagination metadata never mutates it.
-      const template = cached[wrappedIndex];
-      const placed: PlacedLine = {
-        ...template,
-        pageIndex,
-        lineIndex,
-        y: topOffsetPx + lineIndex * lineHeightPx,
-        seedOffset: hashString(
-          `${pageIndex}:${lineIndex}:${blockIndex}:${template.text}`,
-        ),
+      let consumed = 0;
+      for (
+        let wrappedIndex = 0;
+        wrappedIndex < cached.length;
+        wrappedIndex += 1
+      ) {
+        if (lineIndex >= geom.slots) {
+          break;
+        }
+
+        // Clone the cached template so pagination metadata never mutates it.
+        const template = cached[wrappedIndex];
+        const placed: PlacedLine = {
+          ...template,
+          pageIndex,
+          lineIndex,
+          y: geom.topOffsetPx + lineIndex * geom.lineHeightPx,
+          seedOffset: hashString(
+            `${pageIndex}:${lineIndex}:${blockIndex}:${template.text}`,
+          ),
+        };
+
+        if (wrappedIndex === 0 && remaining.marginTag) {
+          placed.marginTag = remaining.marginTag;
+          placed.marginTagX = geom.marginTagX;
+        }
+
+        pages[pageIndex].lines.push(placed);
+        lineIndex += 1;
+        consumed += 1;
+      }
+
+      if (consumed >= cached.length) {
+        break;
+      }
+
+      // Page filled with lines still pending: rebuild the remainder and re-wrap
+      // it against the next page's geometry (photos may differ in size/angle).
+      const leftover = cached.slice(consumed);
+      const leftoverRuns: StyledRun[] = [];
+      leftover.forEach((line, index) => {
+        if (index > 0) {
+          leftoverRuns.push({ text: ' ', bold: isHeading });
+        }
+        for (const run of line.runs ?? []) {
+          leftoverRuns.push({ ...run });
+        }
+      });
+      remaining = {
+        ...remaining,
+        text: leftover.map((line) => line.text).join(' '),
+        runs: leftoverRuns,
+        marginTag: undefined,
       };
-
-      if (wrappedIndex === 0 && block.marginTag) {
-        placed.marginTag = block.marginTag;
-        placed.marginTagX = marginTagX;
-      }
-
-      pages[pageIndex].lines.push(placed);
-      lineIndex += 1;
+      pageIndex += 1;
+      lineIndex = 0;
+      pages.push({ pageIndex, lines: [] });
     }
   });
 

@@ -1,6 +1,7 @@
 import type { Font } from 'opentype.js';
 import type { PageCalibration, PageLayout, RealismConfig } from '../types';
 import { createCanvas } from './canvas';
+import { warpCanvasToQuad } from './homography';
 import { drawPlacedLine } from './glyphRenderer';
 import { seededNoise2D } from './prng';
 
@@ -221,12 +222,25 @@ export function renderPageComposite(input: RenderPageInput): void {
     throw new Error(PAGE_CONTEXT_ERROR);
   }
 
-  // Paint the flattened sheet template first; ink is blended over it.
+  // Paint the sheet image first; ink is blended over it.
   targetCtx.drawImage(sheet, 0, 0, width, height);
 
+  // In overlay mode the ink is laid out in a flat coordinate space and then
+  // projected into the photo's 4 page corners; in crop mode it is 1:1.
+  const isOverlay =
+    calibration.renderMode === 'overlay' && calibration.pageQuad !== undefined;
+  const flatWidth = Math.max(
+    1,
+    Math.round(calibration.flatWidth ?? calibration.imageWidth),
+  );
+  const flatHeight = Math.max(
+    1,
+    Math.round(calibration.flatHeight ?? calibration.imageHeight),
+  );
+
   // Transparent offscreen ink layer for all placed lines.
-  const ink = createAlphaSurface(width, height);
-  const rightLimitPx = calibration.imageWidth - calibration.rightPaddingPx;
+  const ink = createAlphaSurface(flatWidth, flatHeight);
+  const rightLimitPx = flatWidth - calibration.rightPaddingPx;
   const drawLines = (weightPass: 'all' | 'regular' | 'bold'): void => {
     for (const line of layout.lines) {
       drawPlacedLine({
@@ -247,7 +261,7 @@ export function renderPageComposite(input: RenderPageInput): void {
     ink.ctx.save();
     ink.ctx.globalCompositeOperation = 'destination-out';
     ink.ctx.globalAlpha = alpha;
-    ink.ctx.drawImage(tile, 0, 0, width, height);
+    ink.ctx.drawImage(tile, 0, 0, flatWidth, flatHeight);
     ink.ctx.restore();
   };
 
@@ -268,7 +282,7 @@ export function renderPageComposite(input: RenderPageInput): void {
   // Gel: soften the finished ink layer with a 0.35px blur when supported.
   if (realism.penType === 'gel') {
     try {
-      const blurSurface = createAlphaSurface(width, height);
+      const blurSurface = createAlphaSurface(flatWidth, flatHeight);
       const ctx = blurSurface.ctx;
       if (typeof (ctx as unknown as { filter?: unknown }).filter === 'string') {
         ctx.filter = GEL_BLUR_FILTER;
@@ -279,6 +293,17 @@ export function renderPageComposite(input: RenderPageInput): void {
     } catch {
       // Filter unsupported: keep the unblurred ink layer.
     }
+  }
+
+  // Overlay: project the flat ink into the original photo's page corners so the
+  // outer desk/background pixels stay 100% untouched.
+  if (isOverlay && calibration.pageQuad) {
+    inkLayer = warpCanvasToQuad(
+      inkLayer,
+      width,
+      height,
+      calibration.pageQuad,
+    );
   }
 
   // Composite the ink layer onto the sheet with multiply so paper grain,

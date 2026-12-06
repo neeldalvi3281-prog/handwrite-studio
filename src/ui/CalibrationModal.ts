@@ -1,5 +1,11 @@
 import type { CornerPoints } from 'scanic';
-import type { PageCalibration, SavedSheetTemplate } from '../types';
+import type {
+  PageCalibration,
+  PageCornerPoint,
+  PageCornerQuad,
+  SavedSheetTemplate,
+  SheetRenderMode,
+} from '../types';
 import {
   canvasToJpegBlob,
   clamp,
@@ -18,13 +24,22 @@ import {
   SHEET_JPEG_QUALITY,
 } from '../engine/defaultSheets';
 import {
+  cornersToQuad,
+  detectPageBorders,
   flattenAuto,
   flattenManual,
   loadSheetPhoto,
   validateCorners,
+  type BorderOutcome,
   type FlattenOutcome,
   type SheetPhoto,
 } from '../engine/scanner';
+import {
+  estimateFlatDimensions,
+  projectPoint,
+  solveHomography,
+  warpQuadToFlat,
+} from '../engine/homography';
 import { saveSheet } from '../storage/db';
 
 /**
@@ -49,8 +64,20 @@ type ViewMode = 'calibrate' | 'corners';
 type BannerTone = 'info' | 'warn' | 'error';
 
 export type CalibrationMode =
-  | { kind: 'upload'; file: File }
+  | { kind: 'upload'; files: File[] }
   | { kind: 'calibrate'; template: SavedSheetTemplate };
+
+/** One uploaded photo plus its own overlay/crop calibrations. */
+interface PhotoEntry {
+  source: SheetPhoto;
+  corners: CornerPoints;
+  border: BorderOutcome;
+  overlayCalibration: PageCalibration;
+  cropCalibration: PageCalibration | null;
+  cropCanvas: HTMLCanvasElement | null;
+  diagnostics: DetectionDiagnostics | null;
+  mode: SheetRenderMode;
+}
 
 export interface CalibrationModalOptions {
   mode: CalibrationMode;
@@ -81,7 +108,11 @@ const FIELD_SPECS: readonly FieldSpec[] = [
     unit: 'px',
     step: 1,
     min: () => 0,
-    max: (calibration) => Math.max(0, Math.floor(calibration.imageHeight * 0.5)),
+    max: (calibration) =>
+      Math.max(
+        0,
+        Math.floor((calibration.flatHeight ?? calibration.imageHeight) * 0.5),
+      ),
   },
   {
     key: 'lineHeightPx',
@@ -89,7 +120,11 @@ const FIELD_SPECS: readonly FieldSpec[] = [
     unit: 'px',
     step: 0.5,
     min: () => 8,
-    max: (calibration) => Math.max(9, Math.floor(calibration.imageHeight * 0.15)),
+    max: (calibration) =>
+      Math.max(
+        9,
+        Math.floor((calibration.flatHeight ?? calibration.imageHeight) * 0.15),
+      ),
   },
   {
     key: 'lineCount',
@@ -105,7 +140,8 @@ const FIELD_SPECS: readonly FieldSpec[] = [
     unit: 'px',
     step: 1,
     min: () => 0,
-    max: (calibration) => Math.floor(calibration.imageWidth * 0.5),
+    max: (calibration) =>
+      Math.floor((calibration.flatWidth ?? calibration.imageWidth) * 0.5),
   },
   {
     key: 'rightPaddingPx',
@@ -113,7 +149,8 @@ const FIELD_SPECS: readonly FieldSpec[] = [
     unit: 'px',
     step: 1,
     min: () => 0,
-    max: (calibration) => Math.floor(calibration.imageWidth * 0.3),
+    max: (calibration) =>
+      Math.floor((calibration.flatWidth ?? calibration.imageWidth) * 0.3),
   },
 ];
 
@@ -168,8 +205,14 @@ export class CalibrationModal {
   private readonly subtitleElement: HTMLParagraphElement;
   private readonly stepFlatten: HTMLSpanElement;
   private readonly stepCalibrate: HTMLSpanElement;
+  private readonly uploadControls: HTMLDivElement;
+  private readonly modeToggle: HTMLDivElement;
+  private readonly photoBar: HTMLDivElement;
 
   private readonly fields: FieldControl[] = [];
+  private entries: PhotoEntry[] = [];
+  private activeEntryIndex = 0;
+  private renderMode: SheetRenderMode = 'overlay';
   private resizeObserver: ResizeObserver | null = null;
   private drawHandle = 0;
   private destroyed = false;
@@ -229,6 +272,14 @@ export class CalibrationModal {
           </section>
           <aside class="cal-controls">
             <div class="control-scroll">
+              <div class="panel-section" data-upload-controls hidden>
+                <div class="section-title">Photo mode</div>
+                <div class="cal-mode-toggle" data-mode-toggle>
+                  <button type="button" data-mode="overlay" class="is-active">Keep background &amp; write inside borders</button>
+                  <button type="button" data-mode="crop">Crop &amp; flatten scan</button>
+                </div>
+                <div class="cal-page-switcher" data-photo-bar hidden></div>
+              </div>
               <div class="panel-section">
                 <label class="field-label" for="cal-name">Sheet name</label>
                 <input type="text" id="cal-name" class="text-input" data-name maxlength="64" autocomplete="off" spellcheck="false" placeholder="Untitled Sheet">
@@ -285,12 +336,15 @@ export class CalibrationModal {
     this.subtitleElement = requireElement<HTMLParagraphElement>(this.root, '.cal-subtitle');
     this.stepFlatten = requireElement<HTMLSpanElement>(this.root, '[data-step="flatten"]');
     this.stepCalibrate = requireElement<HTMLSpanElement>(this.root, '[data-step="calibrate"]');
+    this.uploadControls = requireElement<HTMLDivElement>(this.root, '[data-upload-controls]');
+    this.modeToggle = requireElement<HTMLDivElement>(this.root, '[data-mode-toggle]');
+    this.photoBar = requireElement<HTMLDivElement>(this.root, '[data-photo-bar]');
 
     this.titleElement.textContent =
       options.mode.kind === 'upload' ? 'Upload assignment sheet' : 'Calibrate sheet';
     this.subtitleElement.textContent =
       options.mode.kind === 'upload'
-        ? 'Flatten the photo, verify the ruling, then save it as a reusable template.'
+        ? 'Keep the original photo and write inside its borders — or crop and flatten. Verify the ruling, then save.'
         : 'Fine-tune the ruling and margin for this template. The paper itself is untouched.';
 
     this.buildFields();
@@ -339,17 +393,8 @@ export class CalibrationModal {
   private async initialize(): Promise<void> {
     try {
       if (this.options.mode.kind === 'upload') {
-        const file = this.options.mode.file;
-        this.nameInput.value = nameFromFile(file);
-        this.setBusy('Reading photo…');
-        const photo = await loadSheetPhoto(file);
-        this.source = photo;
-        this.corners = photo.corners;
-        this.setBusy('Detecting sheet edges…');
-        this.updateInteractivity();
-        await nextFrame();
-        const outcome = await flattenAuto(photo);
-        await this.applyFlatten(outcome, true);
+        this.uploadControls.hidden = false;
+        await this.loadUploads(this.options.mode.files);
         return;
       }
 
@@ -379,10 +424,212 @@ export class CalibrationModal {
     }
   }
 
+  /** Decodes every uploaded photo and builds its overlay + crop calibrations. */
+  private async loadUploads(files: File[]): Promise<void> {
+    this.entries = [];
+    for (let index = 0; index < files.length; index += 1) {
+      this.setBusy(`Reading photo ${index + 1} of ${files.length}…`);
+      const source = await loadSheetPhoto(files[index]);
+      const border = await detectPageBorders(source.canvas);
+      this.setBusy(`Detecting lines on photo ${index + 1}…`);
+      await nextFrame();
+      const baseName = nameFromFile(files[index]);
+      const name = files.length > 1 ? `${baseName} (${index + 1})` : baseName;
+      const result = detectCalibration(
+        border.flatCanvas,
+        border.flatWidth,
+        border.flatHeight,
+        name,
+      );
+      const overlayCalibration: PageCalibration = {
+        ...result.calibration,
+        imageWidth: source.canvas.width,
+        imageHeight: source.canvas.height,
+        renderMode: 'overlay',
+        pageQuad: cornersToQuad(border.corners),
+        flatWidth: border.flatWidth,
+        flatHeight: border.flatHeight,
+      };
+      this.entries.push({
+        source,
+        corners: border.corners,
+        border,
+        overlayCalibration,
+        cropCalibration: null,
+        cropCanvas: null,
+        diagnostics: result.diagnostics,
+        mode: 'overlay',
+      });
+    }
+    this.activeEntryIndex = 0;
+    this.nameInput.value = this.entries[0].overlayCalibration.name;
+    this.applyActiveEntry();
+    this.renderPhotoBar();
+    this.updateModeToggle();
+    this.setBusy(null);
+  }
+
+  /** Loads the active entry's calibration into the live editing fields. */
+  private applyActiveEntry(): void {
+    const entry = this.entries[this.activeEntryIndex];
+    if (!entry) {
+      return;
+    }
+    this.renderMode = entry.mode;
+    this.source = entry.source;
+    this.corners = entry.corners;
+    if (entry.mode === 'overlay') {
+      this.workingCanvas = entry.source.canvas;
+      this.calibration = { ...entry.overlayCalibration };
+    } else {
+      this.workingCanvas = entry.cropCanvas ?? entry.source.canvas;
+      this.calibration = entry.cropCalibration
+        ? { ...entry.cropCalibration }
+        : { ...entry.overlayCalibration };
+    }
+    this.diagnostics = entry.diagnostics;
+    this.nameInput.value = this.calibration.name;
+    this.syncInputs();
+    this.updateDetectionSummary();
+    this.setView('calibrate');
+    this.scheduleDraw();
+    this.updateInteractivity();
+  }
+
+  /** Writes the live edits back into the active entry before switching. */
+  private syncActiveEntry(): void {
+    const entry = this.entries[this.activeEntryIndex];
+    if (!entry || !this.calibration) {
+      return;
+    }
+    entry.corners = this.corners ?? entry.corners;
+    if (entry.mode === 'overlay') {
+      entry.overlayCalibration = {
+        ...this.calibration,
+        renderMode: 'overlay',
+        pageQuad: cornersToQuad(entry.corners),
+        flatWidth: entry.border.flatWidth,
+        flatHeight: entry.border.flatHeight,
+        imageWidth: entry.source.canvas.width,
+        imageHeight: entry.source.canvas.height,
+      };
+    } else {
+      entry.cropCalibration = { ...this.calibration, renderMode: 'crop' };
+    }
+  }
+
+  private renderPhotoBar(): void {
+    this.photoBar.replaceChildren();
+    const multi = this.entries.length > 1;
+    this.photoBar.hidden = !multi;
+    if (!multi) {
+      return;
+    }
+    this.entries.forEach((_entry, index) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `cal-page-chip${index === this.activeEntryIndex ? ' is-active' : ''}`;
+      chip.textContent = `Photo ${index + 1}`;
+      chip.addEventListener('click', () => this.switchPhoto(index));
+      this.photoBar.append(chip);
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'cal-page-chip';
+    remove.textContent = 'Remove';
+    remove.disabled = this.entries.length <= 1;
+    remove.addEventListener('click', () => this.removePhoto(this.activeEntryIndex));
+    this.photoBar.append(remove);
+  }
+
+  private switchPhoto(index: number): void {
+    if (
+      this.busy ||
+      index < 0 ||
+      index >= this.entries.length ||
+      index === this.activeEntryIndex
+    ) {
+      return;
+    }
+    this.syncActiveEntry();
+    this.activeEntryIndex = index;
+    this.applyActiveEntry();
+    this.renderPhotoBar();
+    this.updateModeToggle();
+  }
+
+  private removePhoto(index: number): void {
+    if (this.busy || this.entries.length <= 1) {
+      return;
+    }
+    this.entries.splice(index, 1);
+    if (this.activeEntryIndex >= this.entries.length) {
+      this.activeEntryIndex = this.entries.length - 1;
+    }
+    this.applyActiveEntry();
+    this.renderPhotoBar();
+    this.updateModeToggle();
+  }
+
+  private updateModeToggle(): void {
+    this.modeToggle
+      .querySelectorAll<HTMLButtonElement>('[data-mode]')
+      .forEach((button) => {
+        button.classList.toggle(
+          'is-active',
+          button.dataset.mode === this.renderMode,
+        );
+      });
+    this.photoBar.hidden = this.entries.length <= 1;
+  }
+
+  private async setRenderMode(mode: SheetRenderMode): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const entry = this.entries[this.activeEntryIndex];
+    if (!entry || entry.mode === mode) {
+      return;
+    }
+    this.syncActiveEntry();
+    if (mode === 'crop') {
+      this.setBusy('Flattening scan…');
+      await nextFrame();
+      try {
+        const outcome = await flattenManual(entry.source, entry.corners);
+        const result = detectCalibration(
+          outcome.canvas,
+          outcome.canvas.width,
+          outcome.canvas.height,
+          entry.overlayCalibration.name,
+        );
+        entry.cropCanvas = outcome.canvas;
+        entry.cropCalibration = { ...result.calibration, renderMode: 'crop' };
+        entry.mode = 'crop';
+        this.applyActiveEntry();
+      } catch (error) {
+        this.showFailure(error);
+      } finally {
+        this.setBusy(null);
+      }
+    } else {
+      entry.mode = 'overlay';
+      this.applyActiveEntry();
+    }
+    this.renderPhotoBar();
+    this.updateModeToggle();
+  }
+
   private async applyFlatten(outcome: FlattenOutcome, runDetection: boolean): Promise<void> {
     this.workingCanvas = outcome.canvas;
     this.corners = outcome.corners;
     this.view = 'calibrate';
+    if (this.entries.length > 0) {
+      const entry = this.entries[this.activeEntryIndex];
+      if (entry.mode === 'crop') {
+        entry.cropCanvas = outcome.canvas;
+      }
+    }
     const flattenNote =
       outcome.usedFallback || outcome.usedLocalWarp ? outcome.message : null;
     if (flattenNote) {
@@ -422,6 +669,7 @@ export class CalibrationModal {
         );
       }
     } finally {
+      this.syncActiveEntry();
       this.setBusy(null);
       this.scheduleDraw();
       this.updateInteractivity();
@@ -499,7 +747,19 @@ export class CalibrationModal {
     this.nameInput.addEventListener('input', () => {
       if (this.calibration) {
         this.calibration.name = this.nameInput.value;
+        this.syncActiveEntry();
       }
+    });
+
+    this.modeToggle.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      const button = target?.closest<HTMLButtonElement>('[data-mode]');
+      if (!button) {
+        return;
+      }
+      const mode: SheetRenderMode =
+        button.dataset.mode === 'crop' ? 'crop' : 'overlay';
+      void this.setRenderMode(mode);
     });
 
     this.cornersButton.addEventListener('click', () => {
@@ -544,6 +804,7 @@ export class CalibrationModal {
       next.headerZoneBottomPx = value;
     }
     this.calibration = normalizeCalibration(next);
+    this.syncActiveEntry();
     this.syncInputs(true);
     this.scheduleDraw();
     this.updateGeometryHint();
@@ -618,12 +879,16 @@ export class CalibrationModal {
     this.root.dataset.dragging = 'false';
     this.cornersButton.hidden = this.source === null;
     this.cornersButton.textContent = cornerView ? 'Back to calibration' : 'Adjust 4 Corners';
-    this.autoButton.hidden = !cornerView || this.source === null;
-    this.rewarpButton.hidden = !cornerView || this.source === null;
+    this.autoButton.hidden =
+      !cornerView || this.source === null || this.renderMode === 'overlay';
+    this.rewarpButton.hidden =
+      !cornerView || this.source === null || this.renderMode === 'overlay';
     this.stepFlatten.classList.toggle('is-active', cornerView);
     this.stepCalibrate.classList.toggle('is-active', !cornerView);
     this.hint.textContent = cornerView
-      ? 'Drag the four handles onto the sheet corners, then click “Re-warp & detect”.'
+      ? this.renderMode === 'overlay'
+        ? 'Drag the four handles onto the page borders. Lines re-detect when you release.'
+        : 'Drag the four handles onto the sheet corners, then click “Re-warp & detect”.'
       : 'Move the sliders — the overlay redraws immediately. Save when the green lines and red margin match the paper.';
     this.updateInteractivity();
     this.banner.hidden = cornerView || this.bannerNote === null;
@@ -781,12 +1046,80 @@ export class CalibrationModal {
     if (!this.dragging) {
       return;
     }
+    const wasOverlay = this.renderMode === 'overlay';
     this.dragging = null;
     this.root.dataset.dragging = 'false';
     if (this.stage.hasPointerCapture(event.pointerId)) {
       this.stage.releasePointerCapture(event.pointerId);
     }
+    if (wasOverlay && this.entries.length > 0) {
+      void this.redetectOverlayFromCorners();
+    }
   };
+
+  /** Re-warps the page interior and re-detects lines after an overlay drag. */
+  private async redetectOverlayFromCorners(): Promise<void> {
+    const entry = this.entries[this.activeEntryIndex];
+    if (!entry || entry.mode !== 'overlay' || !this.corners || this.busy) {
+      return;
+    }
+    const problem = validateCorners(
+      this.corners,
+      entry.source.width,
+      entry.source.height,
+    );
+    if (problem) {
+      this.showBanner('error', problem);
+      return;
+    }
+    this.setBusy('Re-detecting lines…');
+    await nextFrame();
+    try {
+      const dims = estimateFlatDimensions(cornersToQuad(this.corners));
+      const flat = warpQuadToFlat(
+        entry.source.canvas,
+        cornersToQuad(this.corners),
+        dims.width,
+        dims.height,
+      ) as HTMLCanvasElement;
+      const result = detectCalibration(
+        flat,
+        flat.width,
+        flat.height,
+        entry.overlayCalibration.name,
+      );
+      entry.border = {
+        ...entry.border,
+        corners: this.corners,
+        flatCanvas: flat,
+        flatWidth: flat.width,
+        flatHeight: flat.height,
+      };
+      entry.corners = this.corners;
+      entry.cropCanvas = null;
+      entry.cropCalibration = null;
+      entry.overlayCalibration = {
+        ...result.calibration,
+        imageWidth: entry.source.canvas.width,
+        imageHeight: entry.source.canvas.height,
+        renderMode: 'overlay',
+        pageQuad: cornersToQuad(this.corners),
+        flatWidth: flat.width,
+        flatHeight: flat.height,
+      };
+      entry.diagnostics = result.diagnostics;
+      this.calibration = { ...entry.overlayCalibration };
+      this.diagnostics = entry.diagnostics;
+      this.syncInputs();
+      this.updateDetectionSummary();
+      this.setView('calibrate');
+      this.scheduleDraw();
+    } catch (error) {
+      this.showFailure(error);
+    } finally {
+      this.setBusy(null);
+    }
+  }
 
   private updateCornerHandle(key: CornerKey, screen: { x: number; y: number }): void {
     if (!this.corners || !this.source) {
@@ -795,6 +1128,7 @@ export class CalibrationModal {
     const x = clamp((screen.x - this.cornerRect.x) / this.cornerRect.scale, 0, this.source.width);
     const y = clamp((screen.y - this.cornerRect.y) / this.cornerRect.scale, 0, this.source.height);
     this.corners = { ...this.corners, [key]: { x, y } };
+    this.syncActiveEntry();
     this.scheduleDraw();
   }
 
@@ -817,25 +1151,31 @@ export class CalibrationModal {
     if (this.busy || this.saving || !this.workingCanvas || !this.calibration) {
       return;
     }
+    this.syncActiveEntry();
     const name = this.nameInput.value.trim() || 'Untitled Sheet';
-    const calibration = normalizeCalibration({
-      ...this.calibration,
-      name,
-      headerZoneBottomPx: this.calibration.topOffsetPx,
-    });
 
     this.saving = true;
     this.setBusy('Saving sheet…');
     this.updateInteractivity();
     try {
-      const blob =
-        this.existingBlob ??
-        (await canvasToJpegBlob(this.workingCanvas, SHEET_JPEG_QUALITY));
-      const template: SavedSheetTemplate = {
-        calibration,
-        imageBlob: blob,
-        isBuiltIn: this.activeTemplate?.isBuiltIn === true,
-      };
+      let template: SavedSheetTemplate;
+      if (this.entries.length > 0) {
+        template = await this.buildUploadTemplate(name);
+      } else {
+        const calibration = normalizeCalibration({
+          ...this.calibration,
+          name,
+          headerZoneBottomPx: this.calibration.topOffsetPx,
+        });
+        const blob =
+          this.existingBlob ??
+          (await canvasToJpegBlob(this.workingCanvas, SHEET_JPEG_QUALITY));
+        template = {
+          calibration,
+          imageBlob: blob,
+          isBuiltIn: this.activeTemplate?.isBuiltIn === true,
+        };
+      }
       const result = await saveSheet(template);
       if (!result.persisted) {
         this.options.notify?.(
@@ -855,6 +1195,47 @@ export class CalibrationModal {
       this.showBanner('error', `Could not save this sheet: ${message}`);
       this.updateInteractivity();
     }
+  }
+
+  /** Builds a single- or multi-page template from the uploaded photo entries. */
+  private async buildUploadTemplate(name: string): Promise<SavedSheetTemplate> {
+    const pages: Array<{ imageBlob: Blob; calibration: PageCalibration }> = [];
+    for (let index = 0; index < this.entries.length; index += 1) {
+      const entry = this.entries[index];
+      const entryName =
+        index === this.activeEntryIndex ? name : entry.overlayCalibration.name;
+      if (entry.mode === 'crop' && entry.cropCalibration && entry.cropCanvas) {
+        const calibration = normalizeCalibration({
+          ...entry.cropCalibration,
+          name: entryName,
+          headerZoneBottomPx: entry.cropCalibration.topOffsetPx,
+          renderMode: 'crop',
+        });
+        const blob = await canvasToJpegBlob(entry.cropCanvas, SHEET_JPEG_QUALITY);
+        pages.push({ imageBlob: blob, calibration });
+      } else {
+        const calibration = normalizeCalibration({
+          ...entry.overlayCalibration,
+          name: entryName,
+          headerZoneBottomPx: entry.overlayCalibration.topOffsetPx,
+          renderMode: 'overlay',
+          pageQuad: cornersToQuad(entry.corners),
+          flatWidth: entry.border.flatWidth,
+          flatHeight: entry.border.flatHeight,
+          imageWidth: entry.source.canvas.width,
+          imageHeight: entry.source.canvas.height,
+        });
+        const blob = await canvasToJpegBlob(entry.source.canvas, SHEET_JPEG_QUALITY);
+        pages.push({ imageBlob: blob, calibration });
+      }
+    }
+    const root = pages[0];
+    return {
+      calibration: root.calibration,
+      imageBlob: root.imageBlob,
+      isBuiltIn: false,
+      pages: pages.length > 1 ? pages : undefined,
+    };
   }
 
   /* ----------------------------------------------------------------------- */
@@ -900,6 +1281,10 @@ export class CalibrationModal {
 
   private drawCalibrationView(ctx: CanvasRenderingContext2D, width: number, height: number): void {
     if (!this.workingCanvas || !this.calibration) {
+      return;
+    }
+    if (this.renderMode === 'overlay' && this.calibration.pageQuad) {
+      this.drawOverlayView(ctx, width, height);
       return;
     }
     const padding = 18;
@@ -1013,6 +1398,177 @@ export class CalibrationModal {
     ctx.restore();
   }
 
+  /** Draws the untouched photo with perspective-projected calibration guides. */
+  private drawOverlayView(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+    if (!this.workingCanvas || !this.calibration || !this.calibration.pageQuad) {
+      return;
+    }
+    const calibration = this.calibration;
+    const quad = this.calibration.pageQuad;
+    const padding = 18;
+    const rect = containRect(
+      this.workingCanvas.width,
+      this.workingCanvas.height,
+      width - padding * 2,
+      height - padding * 2,
+    );
+    rect.x += padding;
+    rect.y += padding;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = '#0a0d14';
+    ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+    ctx.restore();
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.workingCanvas, rect.x, rect.y, rect.width, rect.height);
+
+    const scaleX = rect.width / this.workingCanvas.width;
+    const scaleY = rect.height / this.workingCanvas.height;
+    const toScreen = (point: PageCornerPoint): PageCornerPoint => ({
+      x: rect.x + point.x * scaleX,
+      y: rect.y + point.y * scaleY,
+    });
+
+    const flatWidth = calibration.flatWidth ?? calibration.imageWidth;
+    const flatHeight = calibration.flatHeight ?? calibration.imageHeight;
+    this.drawProjectedGuides(ctx, calibration, flatWidth, flatHeight, quad, toScreen);
+
+    // Page border outline.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(122, 162, 247, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const corners = [quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft];
+    corners.forEach((corner, index) => {
+      const screen = toScreen(corner);
+      if (index === 0) {
+        ctx.moveTo(screen.x, screen.y);
+      } else {
+        ctx.lineTo(screen.x, screen.y);
+      }
+    });
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Projects ruled lines, margin, header zone and right padding from flat space
+   * into the photo quad via a homography, then onto screen coordinates.
+   */
+  private drawProjectedGuides(
+    ctx: CanvasRenderingContext2D,
+    calibration: PageCalibration,
+    flatWidth: number,
+    flatHeight: number,
+    quad: PageCornerQuad,
+    toScreen: (point: PageCornerPoint) => PageCornerPoint,
+  ): void {
+    const flatQuad: PageCornerQuad = {
+      topLeft: { x: 0, y: 0 },
+      topRight: { x: flatWidth, y: 0 },
+      bottomRight: { x: flatWidth, y: flatHeight },
+      bottomLeft: { x: 0, y: flatHeight },
+    };
+    let homography: Float64Array;
+    try {
+      homography = solveHomography(flatQuad, quad);
+    } catch {
+      return;
+    }
+    const project = (flatX: number, flatY: number): PageCornerPoint =>
+      toScreen(projectPoint(homography, flatX, flatY));
+
+    // Header exclusion zone.
+    const headerBottom = clamp(calibration.headerZoneBottomPx, 0, flatHeight);
+    if (headerBottom > 0) {
+      const poly = [
+        project(0, 0),
+        project(flatWidth, 0),
+        project(flatWidth, headerBottom),
+        project(0, headerBottom),
+      ];
+      ctx.save();
+      ctx.fillStyle = 'rgba(61, 220, 151, 0.10)';
+      ctx.beginPath();
+      poly.forEach((point, index) => {
+        if (index === 0) {
+          ctx.moveTo(point.x, point.y);
+        } else {
+          ctx.lineTo(point.x, point.y);
+        }
+      });
+      ctx.closePath();
+      ctx.fill();
+      const start = project(0, headerBottom);
+      const end = project(flatWidth, headerBottom);
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = 'rgba(61, 220, 151, 0.7)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Right-padding guide.
+    const paddingX = clamp(flatWidth - calibration.rightPaddingPx, 0, flatWidth);
+    const padStart = project(paddingX, 0);
+    const padEnd = project(paddingX, flatHeight);
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(122, 162, 247, 0.75)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padStart.x, padStart.y);
+    ctx.lineTo(padEnd.x, padEnd.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Green ruled lines.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(61, 220, 151, 0.82)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const maxDrawn = Math.min(calibration.lineCount, 200);
+    for (let index = 0; index < maxDrawn; index += 1) {
+      const y = calibration.topOffsetPx + index * calibration.lineHeightPx;
+      if (y < 0 || y > flatHeight) {
+        continue;
+      }
+      const start = project(0, y);
+      const end = project(flatWidth, y);
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Red margin.
+    const marginX = clamp(calibration.marginXPx, 0, flatWidth);
+    const marginStart = project(marginX, 0);
+    const marginEnd = project(marginX, flatHeight);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(243, 109, 124, 0.95)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(marginStart.x, marginStart.y);
+    ctx.lineTo(marginEnd.x, marginEnd.y);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(243, 109, 124, 0.95)';
+    ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+    ctx.textBaseline = 'top';
+    ctx.fillText('MARGIN', marginStart.x + 6, marginStart.y + 26);
+    ctx.restore();
+  }
+
   private drawCornerView(ctx: CanvasRenderingContext2D, width: number, height: number): void {
     if (!this.source || !this.corners) {
       return;
@@ -1072,6 +1628,23 @@ export class CalibrationModal {
     ctx.closePath();
     ctx.stroke();
     ctx.restore();
+
+    // In overlay mode, project the calibration guides live while dragging.
+    if (this.renderMode === 'overlay' && this.entries.length > 0 && this.corners) {
+      const entry = this.entries[this.activeEntryIndex];
+      const toScreen = (point: PageCornerPoint): PageCornerPoint => ({
+        x: rect.x + point.x * rect.scale,
+        y: rect.y + point.y * rect.scale,
+      });
+      this.drawProjectedGuides(
+        ctx,
+        entry.overlayCalibration,
+        entry.border.flatWidth,
+        entry.border.flatHeight,
+        cornersToQuad(this.corners),
+        toScreen,
+      );
+    }
 
     // Handles.
     const labels = ['1', '2', '3', '4'];
