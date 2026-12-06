@@ -130,3 +130,9 @@ export type DocumentBlock =
 - New `PageCalibration` fields: `renderMode`, `pageQuad`, `flatWidth`, `flatHeight`.
 - New worker-safe homography engine and `detectPageBorders` scanner entry point.
 - Default `cameraVariance = 0.5`.
+## v1.4 - 3D Landing Page at / + Multi-Page /studio
+- **index.html** is now the self-contained **3D interactive landing page** (Three.js CDN + 2D fallback, Tailwind CDN, Open Graph + favicon); every **Launch Studio** CTA navigates to /studio (STUDIO_URL = '/studio').
+- Studio moved to **studio.html** (unchanged app markup + /src/main.ts, #app, all IDs); single-row sticky header; brand links back to /.
+- **Vite multi-page build**: uild.rollupOptions.input { main: index.html, studio: studio.html }; inline plugin rewrites /studio + /studio/ -> /studio.html for ite dev + ite preview.
+- **ercel.json**: cleanUrls + rewrites /studio//studio/ -> /studio.html; / serves index.html.
+- Studio lazy chunks (scanic, jspdf, FontStudioModal, CalibrationModal, export.worker) + /fonts/*.ttf still resolve; initial Studio JS < 100 KB gzipped; no v1.0-v1.3 regressions.

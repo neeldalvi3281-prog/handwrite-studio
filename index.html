@@ -1,86 +1,2525 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b0d12" />
-    <meta
-      name="description"
-      content="Handwrite Studio turns long-form text into realistic handwriting on real assignment sheets — fully offline."
-    />
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1218'/%3E%3Cpath d='M18 46l4-14 20-20 8 8-20 20-12 6z' fill='%237aa2f7'/%3E%3C/svg%3E"
-    />
-    <title>Handwrite Studio</title>
-  </head>
-  <body>
-    <div id="app" class="app app-shell">
-      <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 19l7-7 2 2-7 7-2-2z" />
-              <path d="M16 6l2-2 4 4-2 2" />
-              <path d="M4 20l3.5-.8L17 9.7 14.3 7 4.8 16.5 4 20z" />
-            </svg>
-          </span>
-          <div class="brand-text">
-            <span class="brand-name">Handwrite Studio</span>
-            <span class="brand-tag">Local-first sheet lab</span>
-          </div>
-        </div>
+<!DOCTYPE html>
+<html lang="en" class="dark scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Handwrite Studio — Write Into Real Notebooks, Never Fake Stamps</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1015'/%3E%3Cpath d='M18 46l4-14 20-20 8 8-20 20-12 6z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <meta name="description" content="100% client-side handwriting synthesis. Write Markdown directly into real uncropped notebook photos using perspective homography, Multiply ink blending, and anti-cloned opentype.js Bézier noise." />
+  <meta property="og:title" content="Handwrite Studio — Client-Side Handwriting Synthesis" />
+  <meta property="og:description" content="Turn typed assignments into authentic handwritten pages inside photos of your real notebook. 20.8 kB core, 100% local in your browser." />
 
-        <div class="toolbar">
-          <div class="select-group">
-            <label for="sheet-select">Sheet template</label>
-            <div class="select-wrap">
-              <select id="sheet-select" aria-label="Sheet template"></select>
+  <!-- Google Fonts: Editorial Serif, Geometric Display/UI, Monospace & Handwriting Previews -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Homemade+Apple&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Kalam:wght@400;700&family=Patrick+Hand&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            serif: ['"Instrument Serif"', 'Georgia', 'serif'],
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            studioBg: '#0d1015',
+            studioPanel: '#151a22',
+            inkBlue: '#3b82f6',
+            cyanGlow: '#38bdf8',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Three.js r128 CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    :root {
+      --bg-base: #0d1015;
+      --bg-panel: #151a22;
+      --border-hairline: rgba(255, 255, 255, 0.08);
+      --text-primary: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent-blue: #3b82f6;
+      --accent-cyan: #38bdf8;
+      --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Subtle Architectural Dot Grid & Ambient Glows */
+    .bg-dot-grid {
+      background-image: radial-gradient(rgba(148, 163, 184, 0.13) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+
+    .ambient-orb-blue {
+      background: radial-gradient(circle, rgba(59, 130, 246, 0.18) 0%, rgba(59, 130, 246, 0.04) 48%, transparent 72%);
+      filter: blur(64px);
+    }
+
+    .ambient-orb-cyan {
+      background: radial-gradient(circle, rgba(56, 189, 248, 0.15) 0%, rgba(56, 189, 248, 0.03) 48%, transparent 72%);
+      filter: blur(64px);
+    }
+
+    /* Sticky Minimal Glass Navbar */
+    .glass-nav {
+      background: rgba(13, 16, 21, 0.8);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .studio-panel {
+      background: rgba(21, 26, 34, 0.78);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border-hairline);
+    }
+
+    /* Top Scroll Progress Hairline */
+    #scroll-progress {
+      transform-origin: left center;
+      transform: scaleX(0);
+      background: linear-gradient(90deg, var(--accent-blue) 0%, var(--accent-cyan) 100%);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.6);
+    }
+
+    /* ================= SIGNATURE PRELOADER ================= */
+    #preloader {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background-color: var(--bg-base);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      clip-path: inset(0 0 0 0);
+      transition: clip-path 0.85s var(--ease-out-expo), opacity 0.65s ease;
+    }
+
+    #preloader.is-done {
+      clip-path: inset(0 0 100% 0);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .sig-path {
+      stroke-dasharray: 560;
+      stroke-dashoffset: 560;
+      animation: drawSignature 1.35s var(--ease-out-expo) 0.12s forwards;
+    }
+
+    .sig-dot {
+      opacity: 0;
+      transform-origin: center;
+      animation: popDot 0.4s var(--ease-out-expo) 1.2s forwards;
+    }
+
+    .preloader-nib {
+      animation: nibFloat 1.4s ease-in-out infinite;
+    }
+
+    @keyframes drawSignature {
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @keyframes popDot {
+      0% { opacity: 0; transform: scale(0.4); }
+      70% { opacity: 1; transform: scale(1.25); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes nibFloat {
+      0%, 100% { transform: translateY(0) rotate(-6deg); }
+      50% { transform: translateY(-4px) rotate(-2deg); }
+    }
+
+    /* ================= UNIVERSAL SCROLL-REVEAL SYSTEM ================= */
+    [data-reveal] {
+      will-change: transform, opacity, filter;
+      transition-property: transform, opacity, filter;
+      transition-duration: 0.85s;
+      transition-timing-function: var(--ease-out-expo);
+      transition-delay: calc(var(--stagger, 0) * 75ms);
+    }
+
+    [data-reveal='fade-up'] {
+      opacity: 0;
+      transform: translateY(22px);
+    }
+
+    [data-reveal='blur-up'] {
+      opacity: 0;
+      transform: translateY(22px);
+      filter: blur(6px);
+    }
+
+    [data-reveal='scale-in'] {
+      opacity: 0;
+      transform: translateY(18px) scale(0.97);
+    }
+
+    [data-reveal='draw-line'] {
+      transform-origin: left center;
+      transform: scaleX(0);
+      opacity: 0.25;
+      transition-duration: 0.95s;
+    }
+
+    /* Masked Line Slide-Up for Editorial Headings */
+    [data-reveal='line-mask'] {
+      display: inline-block;
+      overflow: hidden;
+      vertical-align: bottom;
+      padding-bottom: 0.08em;
+      margin-bottom: -0.08em;
+    }
+
+    [data-reveal='line-mask'] > .mask-inner {
+      display: inline-block;
+      transform: translateY(108%);
+      opacity: 0;
+      transition: transform 0.9s var(--ease-out-expo), opacity 0.6s ease;
+      transition-delay: calc(var(--stagger, 0) * 85ms);
+    }
+
+    [data-reveal].is-revealed {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      filter: blur(0);
+    }
+
+    [data-reveal='draw-line'].is-revealed {
+      transform: scaleX(1);
+      opacity: 1;
+    }
+
+    [data-reveal='line-mask'].is-revealed > .mask-inner {
+      transform: translateY(0);
+      opacity: 1;
+    }
+
+    /* Reduced Motion Accessibility */
+    @media (prefers-reduced-motion: reduce) {
+      #preloader {
+        display: none !important;
+      }
+      [data-reveal],
+      [data-reveal='line-mask'] > .mask-inner {
+        opacity: 1 !important;
+        transform: none !important;
+        filter: none !important;
+        transition: none !important;
+      }
+    }
+
+    /* ================= EDITORIAL WALKTHROUGH STEPS (BORDERLESS) ================= */
+    .editorial-step {
+      position: relative;
+      opacity: 0.48;
+      transition: opacity 0.45s var(--ease-out-expo);
+    }
+
+    .editorial-step.is-active {
+      opacity: 1;
+    }
+
+    .step-indicator-bar {
+      position: absolute;
+      left: -20px;
+      top: 6px;
+      bottom: 6px;
+      width: 2px;
+      background: linear-gradient(180deg, var(--accent-blue), var(--accent-cyan));
+      transform: scaleY(0);
+      transform-origin: top center;
+      transition: transform 0.55s var(--ease-out-expo);
+      border-radius: 9999px;
+    }
+
+    .editorial-step.is-active .step-indicator-bar {
+      transform: scaleY(1);
+    }
+
+    /* ================= 3 ENGINE SPOTLIGHT CARDS ================= */
+    .engine-card {
+      position: relative;
+      background: rgba(21, 26, 34, 0.72);
+      border: 1px solid var(--border-hairline);
+      overflow: hidden;
+      transition: border-color 0.35s ease, transform 0.35s var(--ease-out-expo);
+    }
+
+    .engine-card::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      background: radial-gradient(
+        460px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+        rgba(56, 189, 248, 0.13),
+        rgba(59, 130, 246, 0.05) 45%,
+        transparent 72%
+      );
+    }
+
+    .engine-card::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 1px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      background: radial-gradient(
+        320px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+        rgba(56, 189, 248, 0.52),
+        rgba(59, 130, 246, 0.22) 48%,
+        transparent 74%
+      );
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+    }
+
+    .engine-card:hover::before,
+    .engine-card:hover::after {
+      opacity: 1;
+    }
+
+    .engine-card:hover {
+      transform: translateY(-3px);
+    }
+
+    /* ================= 3D STAGE SHELL ================= */
+    .stage-3d-shell {
+      position: relative;
+      background: radial-gradient(115% 95% at 50% 0%, rgba(28, 37, 54, 0.55) 0%, rgba(13, 16, 21, 0.96) 80%);
+      border: 1px solid var(--border-hairline);
+      box-shadow: 0 36px 90px -32px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      touch-action: pan-y;
+    }
+
+    .stage-3d-shell canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    .stage-3d-shell canvas:active {
+      cursor: grabbing;
+    }
+
+    /* Inline Control Pills */
+    .pill-btn {
+      transition: all 0.22s ease;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      background: rgba(255, 255, 255, 0.03);
+      color: #94a3b8;
+    }
+
+    .pill-btn:hover {
+      border-color: rgba(255, 255, 255, 0.2);
+      color: #f1f5f9;
+    }
+
+    .pill-btn.active {
+      background: rgba(59, 130, 246, 0.16);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #f1f5f9;
+      box-shadow: 0 0 20px -8px rgba(56, 189, 248, 0.65);
+    }
+
+    /* Range Slider */
+    input[type='range'].studio-range {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 5px;
+      border-radius: 9999px;
+      background: rgba(148, 163, 184, 0.22);
+      outline: none;
+    }
+
+    input[type='range'].studio-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 9999px;
+      background: var(--accent-cyan);
+      border: 2px solid var(--bg-base);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
+      cursor: pointer;
+    }
+
+    input[type='range'].studio-range::-moz-range-thumb {
+      width: 15px;
+      height: 15px;
+      border-radius: 9999px;
+      background: var(--accent-cyan);
+      border: 2px solid var(--bg-base);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
+      cursor: pointer;
+    }
+
+    /* Editorial Serif Emphasis */
+    .serif-accent {
+      font-family: 'Instrument Serif', Georgia, serif;
+      font-style: italic;
+      font-weight: 400;
+      letter-spacing: -0.01em;
+    }
+
+    .text-ink-gradient {
+      background: linear-gradient(115deg, #f1f5f9 12%, #93c5fd 58%, #38bdf8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    @keyframes softPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+
+    .pulse-dot {
+      animation: softPulse 2.4s ease-in-out infinite;
+    }
+  </style>
+</head>
+
+<body class="bg-studioBg text-[#f1f5f9] selection:bg-sky-400/25 selection:text-sky-200">
+  <!-- ================= SIGNATURE CALLIGRAPHY PRELOADER ================= -->
+  <div id="preloader" role="status" aria-label="Loading Handwrite Studio">
+    <div class="relative flex flex-col items-center gap-6 px-6 max-w-sm w-full">
+      <!-- Animated Fountain Nib + Glowing Cursive Signature SVG -->
+      <div class="relative flex items-center justify-center">
+        <svg class="w-64 sm:w-72 h-24 overflow-visible" viewBox="0 0 320 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="sigGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+              <stop offset="0%" stop-color="#3b82f6" />
+              <stop offset="65%" stop-color="#38bdf8" />
+              <stop offset="100%" stop-color="#e0f2fe" />
+            </linearGradient>
+            <filter id="sigGlow" x="-15%" y="-25%" width="130%" height="150%">
+              <feGaussianBlur stdDeviation="3.2" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+          <!-- Flowing Handwritten Calligraphy Flourish -->
+          <path
+            class="sig-path"
+            d="M22 66 C34 28, 52 14, 58 26 C63 36, 42 74, 56 72 C70 70, 82 36, 94 38 C105 40, 88 69, 104 68 C118 67, 128 40, 140 42 C150 44, 138 68, 152 66 C168 64, 182 20, 194 22 C202 24, 178 72, 196 70 C212 68, 224 44, 238 46 C250 48, 240 66, 256 64 C272 62, 286 50, 298 52"
+            stroke="url(#sigGrad)"
+            stroke-width="2.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            filter="url(#sigGlow)"
+          />
+          <!-- Ink Shimmer Dot -->
+          <circle class="sig-dot" cx="305" cy="51" r="3" fill="#38bdf8" filter="url(#sigGlow)" />
+        </svg>
+
+        <!-- Floating Fountain Pen Nib Accent -->
+        <div class="preloader-nib absolute -top-2 right-1 text-sky-300/90">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19l7-7 3 3-7 7-3-3z" />
+            <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
+            <path d="M2 2l7.586 7.586" />
+          </svg>
+        </div>
+      </div>
+
+      <!-- Thin Progress Hairline + Monospace Counter -->
+      <div class="w-full max-w-[240px] space-y-2.5">
+        <div class="h-[1px] w-full bg-white/10 overflow-hidden rounded-full">
+          <div id="preloader-bar" class="h-full w-0 bg-gradient-to-r from-[#3b82f6] to-[#38bdf8] transition-[width] duration-75"></div>
+        </div>
+        <div class="flex items-center justify-between font-mono text-[11px] tracking-widest text-slate-400">
+          <span>HANDWRITE STUDIO</span>
+          <span id="preloader-pct" class="text-sky-300">00%</span>
+        </div>
+      </div>
+
+      <!-- Instant Skip Button -->
+      <button
+        type="button"
+        id="preloader-skip"
+        class="mt-2 font-mono text-[11px] uppercase tracking-widest text-slate-500 hover:text-slate-200 transition-colors px-3 py-1"
+      >
+        Skip &rarr;
+      </button>
+    </div>
+  </div>
+
+  <!-- ================= AMBIENT BACKDROP ================= -->
+  <div class="fixed inset-0 pointer-events-none z-0 overflow-hidden" aria-hidden="true">
+    <div class="absolute inset-0 bg-dot-grid opacity-50"></div>
+    <div class="ambient-orb-blue absolute -top-40 -left-24 w-[520px] h-[520px] rounded-full"></div>
+    <div class="ambient-orb-cyan absolute top-28 right-[-140px] w-[460px] h-[460px] rounded-full"></div>
+  </div>
+
+  <!-- ================= MINIMAL STICKY GLASS NAVBAR (56px) ================= -->
+  <header class="fixed top-0 inset-x-0 z-50 glass-nav">
+    <!-- Top Scroll Progress Bar -->
+    <div class="h-[2px] w-full bg-white/5 overflow-hidden">
+      <div id="scroll-progress" class="h-full w-full"></div>
+    </div>
+
+    <div class="max-w-7xl mx-auto px-5 sm:px-8 h-14 flex items-center justify-between gap-4">
+      <!-- Brand Nib Logo -->
+      <a href="#top" class="flex items-center gap-2.5 group shrink-0">
+        <div class="w-8 h-8 rounded-lg bg-[#151a22] border border-white/10 flex items-center justify-center group-hover:border-sky-400/50 transition-colors">
+          <svg class="w-4 h-4 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19l7-7 3 3-7 7-3-3z" />
+            <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
+            <path d="M2 2l7.586 7.586" />
+          </svg>
+        </div>
+        <span class="font-semibold text-sm sm:text-[15px] tracking-tight text-slate-100">Handwrite Studio</span>
+      </a>
+
+      <!-- 3 Clean Anchor Links -->
+      <nav class="hidden md:flex items-center gap-8 text-[13px] font-medium text-slate-400">
+        <a href="#how-it-works" class="hover:text-slate-100 transition-colors">How It Works</a>
+        <a href="#live-sandbox" class="hover:text-slate-100 transition-colors">Live Sandbox</a>
+        <a href="#engine" class="hover:text-slate-100 transition-colors">Engine</a>
+      </nav>
+
+      <!-- Single Primary CTA -->
+      <button
+        type="button"
+        data-launch-studio
+        class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs sm:text-[13px] font-semibold text-white bg-gradient-to-r from-[#3b82f6] to-[#38bdf8] hover:brightness-110 shadow-lg shadow-blue-600/25 transition-all active:scale-[0.98]"
+      >
+        <span>Launch Studio</span>
+        <span aria-hidden="true">&rarr;</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="top" class="relative z-10 pt-24 sm:pt-28">
+    <!-- ================= HERO SECTION ================= -->
+    <section class="max-w-7xl mx-auto px-5 sm:px-8 pt-6 pb-24 lg:pb-36">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+        <!-- Left Editorial Column -->
+        <div class="lg:col-span-6 space-y-7">
+          <div data-reveal="fade-up" data-hero-reveal style="--stagger: 0" class="inline-flex items-center gap-2.5 font-mono text-[11px] uppercase tracking-[0.18em] text-sky-300">
+            <span class="w-1.5 h-1.5 rounded-full bg-sky-400 pulse-dot"></span>
+            <span>Client-Side Handwriting Synthesis</span>
+          </div>
+
+          <h1 class="font-bold tracking-[-0.035em] leading-[1.02] text-[#f1f5f9]" style="font-size: clamp(2.8rem, 5.8vw, 5.1rem);">
+            <span data-reveal="line-mask" data-hero-reveal style="--stagger: 1"><span class="mask-inner">Write into real</span></span><br />
+            <span data-reveal="line-mask" data-hero-reveal style="--stagger: 2"><span class="mask-inner">notebooks, <span class="serif-accent text-ink-gradient pr-1">never</span></span></span><br />
+            <span data-reveal="line-mask" data-hero-reveal style="--stagger: 3"><span class="mask-inner">fake stamps.</span></span>
+          </h1>
+
+          <p data-reveal="blur-up" data-hero-reveal style="--stagger: 3" class="text-base sm:text-lg text-[#94a3b8] leading-relaxed max-w-lg">
+            Project anti-cloned vector handwriting directly into uncropped photos of your own notebook using perspective homography and <span class="font-mono text-slate-200 text-sm">Multiply</span> ink blending—100% locally in your browser.
+          </p>
+
+          <!-- Dual CTAs -->
+          <div data-reveal="fade-up" data-hero-reveal style="--stagger: 4" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 pt-1">
+            <button
+              type="button"
+              data-launch-studio
+              class="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm sm:text-[15px] font-semibold text-white bg-gradient-to-r from-[#3b82f6] to-[#38bdf8] hover:brightness-110 shadow-xl shadow-blue-600/25 transition-all active:scale-[0.98]"
+            >
+              <span>Launch Studio</span>
+              <span aria-hidden="true">&rarr;</span>
+            </button>
+            <a
+              href="#how-it-works"
+              class="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm sm:text-[15px] font-medium text-slate-200 bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 transition-colors"
+            >
+              <span>Explore Guide</span>
+              <span aria-hidden="true">&darr;</span>
+            </a>
+          </div>
+
+          <!-- Inline 3-Stat Strip (Pure Typography, No Cards) -->
+          <div data-reveal="fade-up" data-hero-reveal style="--stagger: 5" class="pt-5 border-t border-white/[0.08] flex flex-wrap items-center gap-x-8 gap-y-3 text-xs sm:text-sm">
+            <div class="flex items-baseline gap-2">
+              <span class="font-mono font-semibold text-slate-100">20.8 kB</span>
+              <span class="text-slate-400">gzip</span>
+            </div>
+            <div class="hidden sm:block w-px h-3.5 bg-white/10"></div>
+            <div class="flex items-baseline gap-2">
+              <span class="font-mono font-semibold text-sky-300">100%</span>
+              <span class="text-slate-400">Client-Side</span>
+            </div>
+            <div class="hidden sm:block w-px h-3.5 bg-white/10"></div>
+            <div class="flex items-baseline gap-2">
+              <span class="font-mono font-semibold text-slate-100">Zero</span>
+              <span class="text-slate-400">Uploads</span>
             </div>
           </div>
-          <div class="toolbar-actions">
-            <button type="button" id="calibrate-btn" class="button button-ghost" disabled>
-              Calibrate Sheet
+        </div>
+
+        <!-- Right Interactive 3D Notebook Showcase -->
+        <div class="lg:col-span-6" data-reveal="scale-in" data-hero-reveal style="--stagger: 2">
+          <div class="stage-3d-shell rounded-2xl overflow-hidden h-[390px] sm:h-[470px] lg:h-[540px] w-full">
+            <canvas id="hero-3d-canvas" aria-label="Interactive 3D notebook with perspective homography corner pins and metallic pen"></canvas>
+            <canvas id="hero-2d-fallback" class="hidden w-full h-full object-contain p-6"></canvas>
+
+            <!-- Subtle Minimal HUD -->
+            <div class="absolute top-4 left-4 right-4 flex items-center justify-between pointer-events-none">
+              <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#0d1015]/80 backdrop-blur-md border border-white/10 font-mono text-[10px] tracking-wider text-sky-300">
+                <span class="w-1.5 h-1.5 rounded-full bg-sky-400 pulse-dot"></span>
+                HOMOGRAPHY OVERLAY
+              </span>
+              <span class="font-mono text-[10px] tracking-wider text-slate-400 bg-[#0d1015]/80 px-2.5 py-1 rounded-md border border-white/10">
+                MULTIPLY BLEND
+              </span>
+            </div>
+
+            <div class="absolute bottom-4 left-4 right-4 flex items-center justify-between pointer-events-none">
+              <span class="font-mono text-[10px] text-slate-400 bg-[#0d1015]/80 backdrop-blur-md px-2.5 py-1 rounded-md border border-white/10">
+                Drag to orbit &middot; Move cursor for pen parallax
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Animated Section Divider -->
+    <div class="max-w-7xl mx-auto px-5 sm:px-8">
+      <div data-reveal="draw-line" class="h-px w-full bg-white/[0.08]"></div>
+    </div>
+
+    <!-- ================= SCROLL-SYNCED 4-STEP WALKTHROUGH (BORDERLESS EDITORIAL) ================= -->
+    <section id="how-it-works" class="max-w-7xl mx-auto px-5 sm:px-8 py-28 lg:py-36">
+      <div class="max-w-2xl mb-16 lg:mb-24 space-y-4">
+        <div data-reveal="fade-up" class="font-mono text-[11px] uppercase tracking-[0.2em] text-sky-300">
+          01 &mdash; How It Works
+        </div>
+        <h2 class="font-bold text-3xl sm:text-5xl tracking-[-0.03em] leading-[1.06] text-slate-100">
+          <span data-reveal="line-mask" style="--stagger: 1"><span class="mask-inner">Four steps from blank sheet</span></span><br />
+          <span data-reveal="line-mask" style="--stagger: 2"><span class="mask-inner">to <span class="serif-accent text-ink-gradient">finished</span> PDF.</span></span>
+        </h2>
+        <p data-reveal="blur-up" style="--stagger: 2" class="text-slate-400 text-base sm:text-lg leading-relaxed">
+          Scroll through each stage—or click any inline toggle—to watch the 3D notebook sheet, camera perspective, font style, and ink physics react live.
+        </p>
+      </div>
+
+      <!-- Mobile Sticky 3D Preview (below lg) -->
+      <div class="lg:hidden mb-10 space-y-3">
+        <div class="stage-3d-shell rounded-2xl overflow-hidden h-[300px] sm:h-[360px] w-full">
+          <canvas id="tutorial-3d-canvas-mobile" aria-label="Interactive 3D tutorial stage"></canvas>
+          <div class="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none">
+            <span id="mobile-hud-step" class="px-2.5 py-1 rounded-md bg-[#0d1015]/85 border border-sky-400/35 font-mono text-[10px] text-sky-300">STEP 01 / 04</span>
+            <span id="mobile-hud-tag" class="px-2.5 py-1 rounded-md bg-[#0d1015]/85 border border-white/10 font-mono text-[10px] text-slate-300">OVERLAY</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-4 gap-2">
+          <button type="button" data-jump-step="0" class="mobile-step-tab pill-btn active py-2 rounded-lg font-mono text-[11px]">01 Photo</button>
+          <button type="button" data-jump-step="1" class="mobile-step-tab pill-btn py-2 rounded-lg font-mono text-[11px]">02 Text</button>
+          <button type="button" data-jump-step="2" class="mobile-step-tab pill-btn py-2 rounded-lg font-mono text-[11px]">03 Font</button>
+          <button type="button" data-jump-step="3" class="mobile-step-tab pill-btn py-2 rounded-lg font-mono text-[11px]">04 PDF</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-14 items-start">
+        <!-- Left Column: 4 Borderless Editorial Steps Separated by Hairlines -->
+        <div class="lg:col-span-5 pl-5 border-l border-white/[0.06]">
+          <!-- Step 01 -->
+          <article id="step-card-0" data-step-index="0" class="editorial-step is-active py-8 lg:py-14 space-y-5">
+            <div class="step-indicator-bar"></div>
+            <div data-reveal="fade-up" class="flex items-center justify-between font-mono text-xs">
+              <span class="text-sky-300 tracking-widest">01 / UPLOAD REAL PHOTOS</span>
+              <span class="text-slate-500">Homography</span>
+            </div>
+            <h3 data-reveal="blur-up" style="--stagger: 1" class="font-bold text-2xl sm:text-[1.75rem] tracking-tight text-slate-100">
+              Keep your desk, shadows &amp; paper grain intact.
+            </h3>
+            <p data-reveal="blur-up" style="--stagger: 2" class="text-sm sm:text-base text-slate-400 leading-relaxed">
+              Snap 1 to 5 photos of blank notebook pages. Handwrite Studio detects the 4 page corners, projects ruled lines in perspective, and warps only the transparent ink inside the quad.
+            </p>
+            <div data-reveal="fade-up" style="--stagger: 3" class="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" data-overlay-mode="overlay" class="overlay-mode-btn pill-btn active px-3.5 py-2 rounded-lg text-xs font-medium">
+                Keep Background
+              </button>
+              <button type="button" data-overlay-mode="crop" class="overlay-mode-btn pill-btn px-3.5 py-2 rounded-lg text-xs font-medium">
+                Crop &amp; Flatten
+              </button>
+            </div>
+          </article>
+
+          <div data-reveal="draw-line" class="h-px w-full bg-white/[0.08]"></div>
+
+          <!-- Step 02 -->
+          <article id="step-card-1" data-step-index="1" class="editorial-step py-8 lg:py-14 space-y-5">
+            <div class="step-indicator-bar"></div>
+            <div data-reveal="fade-up" class="flex items-center justify-between font-mono text-xs">
+              <span class="text-sky-300 tracking-widest">02 / STRUCTURED MARKDOWN</span>
+              <span class="text-slate-500">Pen Pressure</span>
+            </div>
+            <h3 data-reveal="blur-up" style="--stagger: 1" class="font-bold text-2xl sm:text-[1.75rem] tracking-tight text-slate-100">
+              Headings, margin tags &amp; heavy <span class="serif-accent font-normal text-sky-300">bold</span> nibs.
+            </h3>
+            <p data-reveal="blur-up" style="--stagger: 2" class="text-sm sm:text-base text-slate-400 leading-relaxed">
+              Paste Markdown notes directly. <span class="font-mono text-slate-200 text-xs">Q.1</span> and <span class="font-mono text-slate-200 text-xs">Ans:</span> align into the left margin automatically, headings get organic double underlines, and <span class="font-mono text-sky-300 text-xs">**bold**</span> presses deeper into paper.
+            </p>
+            <div data-reveal="fade-up" style="--stagger: 3" class="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" id="stage-bold-toggle" class="pill-btn active px-3.5 py-2 rounded-lg text-xs font-mono">
+                **Bold** Pressure: ON
+              </button>
+              <span class="font-mono text-[11px] text-slate-500 px-2">Shortcut: Ctrl+B</span>
+            </div>
+          </article>
+
+          <div data-reveal="draw-line" class="h-px w-full bg-white/[0.08]"></div>
+
+          <!-- Step 03 -->
+          <article id="step-card-2" data-step-index="2" class="editorial-step py-8 lg:py-14 space-y-5">
+            <div class="step-indicator-bar"></div>
+            <div data-reveal="fade-up" class="flex items-center justify-between font-mono text-xs">
+              <span class="text-sky-300 tracking-widest">03 / PICK OR IMPORT FONTS</span>
+              <span class="text-slate-500">IndexedDB</span>
+            </div>
+            <h3 data-reveal="blur-up" style="--stagger: 1" class="font-bold text-2xl sm:text-[1.75rem] tracking-tight text-slate-100">
+              Curated handwriting or your own <span class="font-mono text-lg text-sky-300">.ttf/.otf</span>.
+            </h3>
+            <p data-reveal="blur-up" style="--stagger: 2" class="text-sm sm:text-base text-slate-400 leading-relaxed">
+              Browse Neat, Cursive, and Print styles cached offline—or drop in your personal handwriting font. Every glyph is perturbed with 2D Simplex noise so repeated letters never look cloned.
+            </p>
+            <div data-reveal="fade-up" style="--stagger: 3" class="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" data-stage-font="Kalam" class="stage-font-btn pill-btn active px-3.5 py-1.5 rounded-lg text-sm" style="font-family: 'Kalam', cursive;">Kalam</button>
+              <button type="button" data-stage-font="Caveat" class="stage-font-btn pill-btn px-3.5 py-1.5 rounded-lg text-base" style="font-family: 'Caveat', cursive;">Caveat</button>
+              <button type="button" data-stage-font="Patrick Hand" class="stage-font-btn pill-btn px-3.5 py-1.5 rounded-lg text-sm" style="font-family: 'Patrick Hand', cursive;">Patrick Hand</button>
+              <button type="button" data-stage-font="Homemade Apple" class="stage-font-btn pill-btn px-3.5 py-1.5 rounded-lg text-xs" style="font-family: 'Homemade Apple', cursive;">Homemade Apple</button>
+            </div>
+          </article>
+
+          <div data-reveal="draw-line" class="h-px w-full bg-white/[0.08]"></div>
+
+          <!-- Step 04 -->
+          <article id="step-card-3" data-step-index="3" class="editorial-step py-8 lg:py-14 space-y-5">
+            <div class="step-indicator-bar"></div>
+            <div data-reveal="fade-up" class="flex items-center justify-between font-mono text-xs">
+              <span class="text-sky-300 tracking-widest">04 / INK PHYSICS &amp; PDF</span>
+              <span class="text-slate-500">Web Worker</span>
+            </div>
+            <h3 data-reveal="blur-up" style="--stagger: 1" class="font-bold text-2xl sm:text-[1.75rem] tracking-tight text-slate-100">
+              Ballpoint dry-skips, scanner LUT &amp; multi-page PDF.
+            </h3>
+            <p data-reveal="blur-up" style="--stagger: 2" class="text-sm sm:text-base text-slate-400 leading-relaxed">
+              Toggle between Ballpoint dry-skips and smooth Gel ink, enable CamScanner Crisp contrast, and stream 50-page PDFs off the main thread cycling across your uploaded photos.
+            </p>
+            <div data-reveal="fade-up" style="--stagger: 3" class="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" data-stage-pen="ballpoint" class="stage-pen-btn pill-btn active px-3.5 py-2 rounded-lg text-xs font-medium">Ballpoint</button>
+              <button type="button" data-stage-pen="gel" class="stage-pen-btn pill-btn px-3.5 py-2 rounded-lg text-xs font-medium">Gel Ink</button>
+              <button type="button" id="stage-lut-toggle" class="pill-btn px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5">
+                <span id="stage-lut-dot" class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+                <span>CamScanner Crisp</span>
+              </button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Right Column: Sticky Interactive 3D Notebook Stage (Desktop) -->
+        <div class="hidden lg:block lg:col-span-7 lg:sticky lg:top-24">
+          <div data-reveal="scale-in" class="stage-3d-shell rounded-2xl overflow-hidden h-[580px] w-full">
+            <canvas id="tutorial-3d-canvas" aria-label="Scroll-synced 3D notebook tutorial stage"></canvas>
+            <canvas id="tutorial-2d-fallback" class="hidden w-full h-full object-contain p-8"></canvas>
+
+            <!-- Minimal Top HUD -->
+            <div class="absolute top-4 left-4 right-4 flex items-center justify-between pointer-events-none">
+              <div class="flex items-center gap-2">
+                <span id="hud-step-pill" class="px-2.5 py-1 rounded-md bg-[#0d1015]/85 backdrop-blur-md border border-sky-400/35 font-mono text-[11px] text-sky-300">
+                  STEP 01 OF 04
+                </span>
+                <span id="hud-mode-pill" class="px-2.5 py-1 rounded-md bg-[#0d1015]/80 border border-white/10 font-mono text-[11px] text-slate-300">
+                  BORDER OVERLAY
+                </span>
+              </div>
+              <span id="hud-meta-pill" class="px-2.5 py-1 rounded-md bg-[#0d1015]/80 border border-white/10 font-mono text-[11px] text-slate-400">
+                KALAM &middot; BALLPOINT
+              </span>
+            </div>
+
+            <!-- Minimal Bottom Telemetry -->
+            <div class="absolute bottom-4 left-4 right-4 bg-[#0d1015]/82 backdrop-blur-md border border-white/[0.08] rounded-xl px-4 py-3 flex items-center justify-between gap-4">
+              <div class="min-w-0">
+                <div id="hud-caption-title" class="text-xs font-semibold text-slate-100 truncate">
+                  4-Corner Perspective Border Lock
+                </div>
+                <div id="hud-caption-desc" class="text-[11px] text-slate-400 truncate mt-0.5">
+                  Real desk surface and shadows stay untouched while ink warps inside the quad.
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" data-jump-step="0" aria-label="Step 1" class="hud-dot w-6 h-1.5 rounded-full bg-sky-400 transition-all"></button>
+                <button type="button" data-jump-step="1" aria-label="Step 2" class="hud-dot w-1.5 h-1.5 rounded-full bg-white/20 hover:bg-white/40 transition-all"></button>
+                <button type="button" data-jump-step="2" aria-label="Step 3" class="hud-dot w-1.5 h-1.5 rounded-full bg-white/20 hover:bg-white/40 transition-all"></button>
+                <button type="button" data-jump-step="3" aria-label="Step 4" class="hud-dot w-1.5 h-1.5 rounded-full bg-white/20 hover:bg-white/40 transition-all"></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Animated Section Divider -->
+    <div class="max-w-7xl mx-auto px-5 sm:px-8">
+      <div data-reveal="draw-line" class="h-px w-full bg-white/[0.08]"></div>
+    </div>
+
+    <!-- ================= LIVE MINI HANDWRITING SANDBOX (ONE UNIFIED PANEL) ================= -->
+    <section id="live-sandbox" class="max-w-7xl mx-auto px-5 sm:px-8 py-28 lg:py-36">
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+        <div class="max-w-2xl space-y-4">
+          <div data-reveal="fade-up" class="font-mono text-[11px] uppercase tracking-[0.2em] text-sky-300">
+            02 &mdash; Live Sandbox
+          </div>
+          <h2 class="font-bold text-3xl sm:text-5xl tracking-[-0.03em] leading-[1.06] text-slate-100">
+            <span data-reveal="line-mask" style="--stagger: 1"><span class="mask-inner">Type Markdown. Watch <span class="serif-accent text-ink-gradient">real ink</span> flow.</span></span>
+          </h2>
+          <p data-reveal="blur-up" style="--stagger: 2" class="text-slate-400 text-base">
+            Try <span class="font-mono text-slate-200 text-xs"># Headings</span>, <span class="font-mono text-slate-200 text-xs">Q.1</span> / <span class="font-mono text-slate-200 text-xs">Ans:</span> margin tags, and <span class="font-mono text-sky-300 text-xs">**bold**</span> (<span class="font-mono text-xs">Ctrl+B</span>) right here.
+          </p>
+        </div>
+        <button
+          type="button"
+          id="sandbox-reset-btn"
+          data-reveal="fade-up"
+          class="self-start md:self-auto px-3.5 py-2 rounded-lg font-mono text-xs text-slate-400 hover:text-slate-100 border border-white/10 hover:border-white/20 transition-colors"
+        >
+          Reset Sample
+        </button>
+      </div>
+
+      <!-- Single Unified Split Glass Panel (Zero Nested Card Clutter) -->
+      <div data-reveal="scale-in" class="studio-panel rounded-2xl overflow-hidden shadow-2xl shadow-black/50">
+        <!-- Top Unified Control Strip -->
+        <div class="px-4 sm:px-6 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 bg-[#0d1015]/45">
+          <!-- Markdown Helpers -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" data-md-insert="Q.2 " class="pill-btn px-2.5 py-1 rounded-md font-mono text-[11px]">+ Q.2</button>
+            <button type="button" data-md-insert="Ans: " class="pill-btn px-2.5 py-1 rounded-md font-mono text-[11px]">+ Ans:</button>
+            <button type="button" data-md-insert="# " class="pill-btn px-2.5 py-1 rounded-md font-mono text-[11px]">+ Heading</button>
+            <button type="button" id="sandbox-bold-btn" title="Bold (Ctrl+B)" class="px-2.5 py-1 rounded-md bg-blue-500/20 hover:bg-blue-500/30 border border-sky-400/40 font-bold text-[11px] text-sky-200 transition-colors">B</button>
+          </div>
+
+          <!-- Inline Ink & Font Controls -->
+          <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+            <select id="sandbox-font-select" aria-label="Handwriting font" class="rounded-lg bg-[#0d1015] border border-white/10 px-2.5 py-1 text-xs text-slate-200 focus:border-sky-400/60 focus:outline-none">
+              <option value="Kalam">Kalam</option>
+              <option value="Caveat">Caveat</option>
+              <option value="Patrick Hand">Patrick Hand</option>
+              <option value="Homemade Apple">Homemade Apple</option>
+            </select>
+
+            <div class="inline-flex items-center gap-1">
+              <button type="button" data-sandbox-pen="ballpoint" class="sandbox-pen-btn pill-btn active px-2.5 py-1 rounded-md text-[11px]">Ballpoint</button>
+              <button type="button" data-sandbox-pen="gel" class="sandbox-pen-btn pill-btn px-2.5 py-1 rounded-md text-[11px]">Gel</button>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-sandbox-color="#1a367c" aria-label="Blue ink" class="sandbox-color-btn w-5 h-5 rounded-full border-2 border-sky-300 ring-2 ring-sky-400/30 transition-transform scale-105" style="background: #1a367c;"></button>
+              <button type="button" data-sandbox-color="#151821" aria-label="Black ink" class="sandbox-color-btn w-5 h-5 rounded-full border border-white/30 hover:scale-105 transition-transform" style="background: #151821;"></button>
+              <button type="button" data-sandbox-color="#7f1d1d" aria-label="Red ink" class="sandbox-color-btn w-5 h-5 rounded-full border border-white/30 hover:scale-105 transition-transform" style="background: #7f1d1d;"></button>
+            </div>
+
+            <div class="hidden sm:flex items-center gap-2">
+              <label for="sandbox-jitter" class="font-mono text-[10px] uppercase text-slate-400">Jitter</label>
+              <input id="sandbox-jitter" type="range" min="0" max="100" value="55" class="studio-range w-20" />
+            </div>
+
+            <button type="button" id="sandbox-lut-btn" class="pill-btn px-2.5 py-1 rounded-md font-mono text-[11px]">
+              Crisp LUT
             </button>
-            <button type="button" id="upload-btn" class="button button-ghost" disabled>
-              Upload Assignment Sheet
-            </button>
-            <button type="button" id="delete-btn" class="button button-danger-ghost" disabled>
-              Delete
-            </button>
-            <button type="button" id="font-studio-btn" class="button button-ghost" disabled>
-              Font Studio
-            </button>
-            <button type="button" id="export-pdf-btn" class="button button-primary" disabled>
-              Export PDF
-            </button>
-            <input
-              id="upload-input"
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/heic,image/*"
-              multiple
-              hidden
-            />
           </div>
         </div>
 
-        <div class="topbar-meta">
-          <span class="status-dot" id="status-dot" aria-hidden="true"></span>
-          <span id="storage-status">Loading…</span>
+        <!-- Unified 2-Column Split Body -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08]">
+          <!-- Left: Markdown Input -->
+          <div class="lg:col-span-5 flex flex-col">
+            <textarea
+              id="sandbox-input"
+              rows="12"
+              spellcheck="false"
+              aria-label="Assignment Markdown Editor"
+              class="w-full flex-1 min-h-[280px] lg:min-h-[440px] bg-transparent p-5 sm:p-6 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-200 focus:outline-none resize-none"
+            ># Assignment 2: Operating Systems
+
+Q.1 Explain **Context Switching** and **Threads**.
+
+Ans: A **process** owns an isolated virtual address space, while **threads** inside the same process share memory and open files.
+
+- A **context switch** saves CPU registers and restores the incoming task state.
+- Switching **threads** avoids costly page-table flushes.</textarea>
+          </div>
+
+          <!-- Right: Live Ruled Paper Canvas -->
+          <div id="sandbox-canvas-wrap" class="lg:col-span-7 relative min-h-[380px] lg:min-h-[440px] bg-[#11151d]">
+            <canvas id="sandbox-canvas" class="block w-full h-full"></canvas>
+          </div>
         </div>
-      </header>
-
-      <main class="studio-root" id="studio-root" aria-label="Handwriting workspace"></main>
-    </div>
-
-    <div id="export-progress" class="export-progress" hidden aria-live="polite">
-      <div class="export-progress-inner">
-        <span class="export-progress-label" id="export-progress-label">Exporting PDF…</span>
-        <progress id="export-progress-bar" max="100" value="0"></progress>
       </div>
+    </section>
+
+    <!-- Animated Section Divider -->
+    <div class="max-w-7xl mx-auto px-5 sm:px-8">
+      <div data-reveal="draw-line" class="h-px w-full bg-white/[0.08]"></div>
     </div>
 
-    <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+    <!-- ================= ENGINE HIGHLIGHTS (ONLY 3 SPACIOUS CARDS) ================= -->
+    <section id="engine" class="max-w-7xl mx-auto px-5 sm:px-8 py-28 lg:py-36">
+      <div class="max-w-2xl mb-16 space-y-4">
+        <div data-reveal="fade-up" class="font-mono text-[11px] uppercase tracking-[0.2em] text-sky-300">
+          03 &mdash; Under The Hood
+        </div>
+        <h2 class="font-bold text-3xl sm:text-5xl tracking-[-0.03em] leading-[1.06] text-slate-100">
+          <span data-reveal="line-mask" style="--stagger: 1"><span class="mask-inner">Three pillars of <span class="serif-accent text-ink-gradient">indistinguishable</span> ink.</span></span>
+        </h2>
+        <p data-reveal="blur-up" style="--stagger: 2" class="text-slate-400 text-base sm:text-lg">
+          Deterministic browser math engineered for realism, speed, and complete local privacy.
+        </p>
+      </div>
+
+      <!-- Strictly 3 High-Impact Cards -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Card 1 -->
+        <div data-reveal="blur-up" style="--stagger: 1" class="engine-card rounded-2xl p-7 sm:p-8 flex flex-col justify-between gap-8">
+          <div class="space-y-5">
+            <div class="w-11 h-11 rounded-xl bg-blue-500/10 border border-blue-400/20 flex items-center justify-center text-sky-400">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <polygon points="4 6 19 3 21 19 3 21 4 6" />
+                <circle cx="4" cy="6" r="1.5" fill="currentColor" />
+                <circle cx="19" cy="3" r="1.5" fill="currentColor" />
+                <circle cx="21" cy="19" r="1.5" fill="currentColor" />
+                <circle cx="3" cy="21" r="1.5" fill="currentColor" />
+              </svg>
+            </div>
+            <h3 class="font-bold text-xl tracking-tight text-slate-100">Perspective Border Overlay</h3>
+            <p class="text-sm sm:text-[15px] text-slate-400 leading-relaxed">
+              Solves a pure-TypeScript 3&times;3 reverse homography matrix and composites warped ink with <span class="font-mono text-slate-200 text-xs">Multiply</span> blending—so real desk surfaces, paper grain, and ambient lighting shadows bleed naturally through every stroke.
+            </p>
+          </div>
+          <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between font-mono text-[11px] text-sky-300/90">
+            <span>homography.ts</span>
+            <span>&epsilon; &lt; 1.3e-13</span>
+          </div>
+        </div>
+
+        <!-- Card 2 -->
+        <div data-reveal="blur-up" style="--stagger: 2" class="engine-card rounded-2xl p-7 sm:p-8 flex flex-col justify-between gap-8">
+          <div class="space-y-5">
+            <div class="w-11 h-11 rounded-xl bg-sky-500/10 border border-sky-400/20 flex items-center justify-center text-sky-400">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M3 17c3.5-8 6.5-8 9 0s5.5 8 9 0" />
+                <circle cx="7.5" cy="11" r="1.5" fill="currentColor" />
+                <circle cx="16.5" cy="17" r="1.5" fill="currentColor" />
+              </svg>
+            </div>
+            <h3 class="font-bold text-xl tracking-tight text-slate-100">Anti-Cloned Bézier Strokes</h3>
+            <p class="text-sm sm:text-[15px] text-slate-400 leading-relaxed">
+              Unpacks every glyph via <span class="font-mono text-slate-200 text-xs">opentype.js</span> and perturbs curve control handles with 2D Simplex noise, paired with two-pass <span class="font-mono text-slate-200 text-xs">**bold**</span> heavy pen pressure and ballpoint dry-ink skips.
+            </p>
+          </div>
+          <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between font-mono text-[11px] text-sky-300/90">
+            <span>opentype.js + 2D Noise</span>
+            <span>GSUB Ready</span>
+          </div>
+        </div>
+
+        <!-- Card 3 -->
+        <div data-reveal="blur-up" style="--stagger: 3" class="engine-card rounded-2xl p-7 sm:p-8 flex flex-col justify-between gap-8">
+          <div class="space-y-5">
+            <div class="w-11 h-11 rounded-xl bg-blue-500/10 border border-blue-400/20 flex items-center justify-center text-sky-400">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+            </div>
+            <h3 class="font-bold text-xl tracking-tight text-slate-100">100% Local &amp; Flat-Memory PDF</h3>
+            <p class="text-sm sm:text-[15px] text-slate-400 leading-relaxed">
+              Your photos, custom fonts, and essays stay strictly inside browser IndexedDB. Multi-page PDFs stream off the main thread in a Web Worker using a single reusable <span class="font-mono text-slate-200 text-xs">OffscreenCanvas</span>.
+            </p>
+          </div>
+          <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between font-mono text-[11px] text-sky-300/90">
+            <span>IndexedDB + Worker</span>
+            <span>Zero Backend</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Animated Section Divider -->
+    <div class="max-w-7xl mx-auto px-5 sm:px-8">
+      <div data-reveal="draw-line" class="h-px w-full bg-white/[0.08]"></div>
+    </div>
+
+    <!-- ================= MINIMAL FOOTER CTA ================= -->
+    <section class="max-w-4xl mx-auto px-5 sm:px-8 py-28 lg:py-36 text-center space-y-8">
+      <h2 class="font-bold tracking-[-0.03em] leading-[1.06] text-slate-100" style="font-size: clamp(2.25rem, 4.8vw, 4.1rem);">
+        <span data-reveal="line-mask"><span class="mask-inner">Skip the hand cramps.</span></span><br />
+        <span data-reveal="line-mask" style="--stagger: 1"><span class="mask-inner">Keep the <span class="serif-accent text-ink-gradient">realism.</span></span></span>
+      </h2>
+
+      <div data-reveal="fade-up" style="--stagger: 2" class="pt-2">
+        <button
+          type="button"
+          data-launch-studio
+          class="inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl text-base font-semibold text-white bg-gradient-to-r from-[#3b82f6] to-[#38bdf8] hover:brightness-110 shadow-xl shadow-blue-600/25 transition-all active:scale-[0.98]"
+        >
+          <span>Launch Handwrite Studio</span>
+          <span aria-hidden="true">&rarr;</span>
+        </button>
+      </div>
+
+      <p data-reveal="blur-up" style="--stagger: 3" class="font-mono text-xs text-slate-500 pt-2">
+        100% client-side &middot; Zero signup &middot; Runs locally in your browser &middot; Active development
+      </p>
+    </section>
+  </main>
+
+  <!-- ================= APPLICATION SCRIPT ================= -->
+  <script>
+    /**
+     * Studio Route Wiring (v1.4 Vite/Vercel MPA)
+     * Every "Launch Studio" CTA navigates directly to STUDIO_URL.
+     */
+    const STUDIO_URL = '/studio';
+
+    /* ============================================================================
+       1. DETERMINISTIC PRNG & SMOOTH 2D NOISE (No Math.random())
+       ============================================================================ */
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function hash2D(ix, iy, seed) {
+      let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
+      n = (n ^ (n >>> 13)) >>> 0;
+      n = Math.imul(n, 1274126177) >>> 0;
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    }
+
+    function smoothNoise2D(x, y, seed) {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const fx = x - ix;
+      const fy = y - iy;
+      const u = fx * fx * (3 - 2 * fx);
+      const v = fy * fy * (3 - 2 * fy);
+      const a = hash2D(ix, iy, seed);
+      const b = hash2D(ix + 1, iy, seed);
+      const c = hash2D(ix, iy + 1, seed);
+      const d = hash2D(ix + 1, iy + 1, seed);
+      return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+    }
+
+    /* ============================================================================
+       2. MARKDOWN PARSER & PROCEDURAL NOTEBOOK SHEET RENDERER (2D Canvas)
+       ============================================================================ */
+    function parseInlineBold(text, enableBold) {
+      if (!enableBold) {
+        return [{ text: text.replace(/\*\*(.+?)\*\*/g, '$1'), bold: false }];
+      }
+      const runs = [];
+      const regex = /\*\*(.+?)\*\*/g;
+      let lastIndex = 0;
+      let match;
+      while ((match = regex.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+          runs.push({ text: text.slice(lastIndex, match.index), bold: false });
+        }
+        runs.push({ text: match[1], bold: true });
+        lastIndex = regex.lastIndex;
+      }
+      if (lastIndex < text.length) {
+        runs.push({ text: text.slice(lastIndex), bold: false });
+      }
+      return runs.length ? runs : [{ text: '', bold: false }];
+    }
+
+    function parseMarkdownLines(rawText, enableBold = true) {
+      const rawLines = rawText.replace(/\r\n/g, '\n').split('\n');
+      const blocks = [];
+      for (const line of rawLines) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          blocks.push({ kind: 'blank', marginTag: '', runs: [] });
+          continue;
+        }
+        if (trimmed.startsWith('# ')) {
+          blocks.push({
+            kind: 'heading',
+            marginTag: '',
+            runs: parseInlineBold(trimmed.slice(2).trim(), true).map((r) => ({ text: r.text, bold: true })),
+          });
+          continue;
+        }
+        const qMatch = trimmed.match(/^(Q\.?\d+|Ans:?)\s+(.*)$/i);
+        if (qMatch) {
+          blocks.push({
+            kind: 'body',
+            marginTag: qMatch[1],
+            runs: parseInlineBold(qMatch[2], enableBold),
+          });
+          continue;
+        }
+        if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+          blocks.push({
+            kind: 'bullet',
+            marginTag: '',
+            runs: parseInlineBold(trimmed.slice(2).trim(), enableBold),
+          });
+          continue;
+        }
+        blocks.push({
+          kind: 'body',
+          marginTag: '',
+          runs: parseInlineBold(trimmed, enableBold),
+        });
+      }
+      return blocks;
+    }
+
+    function getFontSpec(fontFamily, sizePx, bold) {
+      const weight = bold && (fontFamily === 'Kalam' || fontFamily === 'Caveat') ? '700' : '400';
+      const scaleAdjust =
+        fontFamily === 'Homemade Apple' ? 0.66 : fontFamily === 'Caveat' ? 1.12 : fontFamily === 'Patrick Hand' ? 0.98 : 0.94;
+      const px = Math.round(sizePx * scaleAdjust);
+      return { fontStr: `${weight} ${px}px "${fontFamily}", cursive`, px };
+    }
+
+    function renderNotebookSheet(canvas, options) {
+      const {
+        width = 1024,
+        height = 1360,
+        markdown,
+        fontFamily = 'Kalam',
+        inkColor = '#1a367c',
+        headingColor = '#141926',
+        penType = 'ballpoint',
+        jitter = 0.55,
+        camScannerLut = false,
+        showGuides = false,
+        showScratchOut = true,
+        enableBold = true,
+        seed = 202612,
+      } = options;
+
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const rng = mulberry32(seed);
+
+      // 1. Warm Paper Base (#f8f5ef) + Subtle Lighting Gradient
+      const bgGrad = ctx.createLinearGradient(0, 0, width, height);
+      if (camScannerLut) {
+        bgGrad.addColorStop(0, '#fcfdff');
+        bgGrad.addColorStop(1, '#f3f6fb');
+      } else {
+        bgGrad.addColorStop(0, '#f8f5ef');
+        bgGrad.addColorStop(0.55, '#f4efe4');
+        bgGrad.addColorStop(1, '#ebe4d5');
+      }
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      // 2. Paper Grain
+      const grainDots = camScannerLut ? 400 : 1200;
+      for (let i = 0; i < grainDots; i++) {
+        const gx = rng() * width;
+        const gy = rng() * height;
+        const alpha = camScannerLut ? 0.015 : 0.03;
+        ctx.fillStyle = rng() > 0.5 ? `rgba(110, 95, 70, ${alpha})` : `rgba(255, 255, 255, ${alpha * 1.4})`;
+        ctx.fillRect(gx, gy, 2, 2);
+      }
+
+      // 3. Soft Binding Shadow
+      if (!camScannerLut) {
+        const spineGrad = ctx.createLinearGradient(0, 0, width * 0.08, 0);
+        spineGrad.addColorStop(0, 'rgba(30, 24, 18, 0.15)');
+        spineGrad.addColorStop(1, 'rgba(30, 24, 18, 0)');
+        ctx.fillStyle = spineGrad;
+        ctx.fillRect(0, 0, width * 0.08, height);
+      }
+
+      // 4. Ruled Lines & Margin
+      const topHeaderY = Math.round(height * 0.115);
+      const lineHeight = Math.round(height * 0.0415);
+      const marginX = Math.round(width * 0.145);
+      const rightPad = Math.round(width * 0.065);
+      const maxLineWidth = width - marginX - rightPad - 18;
+      const lineCount = Math.floor((height - topHeaderY - height * 0.05) / lineHeight);
+
+      // Date / Page Stamp
+      ctx.strokeStyle = 'rgba(92, 118, 150, 0.35)';
+      ctx.lineWidth = 1.3;
+      const boxW = Math.round(width * 0.19);
+      const boxH = Math.round(height * 0.044);
+      const boxX = width - rightPad - boxW;
+      const boxY = Math.round(height * 0.038);
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+      ctx.beginPath();
+      ctx.moveTo(boxX, boxY + boxH * 0.52);
+      ctx.lineTo(boxX + boxW, boxY + boxH * 0.52);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(71, 85, 105, 0.65)';
+      ctx.font = `500 ${Math.round(width * 0.013)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillText('Date: 06 / 12 / 26', boxX + 10, boxY + boxH * 0.35);
+      ctx.fillText('Page: 01', boxX + 10, boxY + boxH * 0.82);
+
+      // Double Top Rule
+      ctx.strokeStyle = camScannerLut ? 'rgba(220, 38, 38, 0.38)' : 'rgba(210, 72, 85, 0.46)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, topHeaderY - 5);
+      ctx.lineTo(width, topHeaderY - 5);
+      ctx.moveTo(0, topHeaderY);
+      ctx.lineTo(width, topHeaderY);
+      ctx.stroke();
+
+      // Horizontal Rules
+      ctx.strokeStyle = camScannerLut ? 'rgba(148, 163, 184, 0.34)' : 'rgba(105, 146, 192, 0.4)';
+      ctx.lineWidth = 1.1;
+      for (let i = 1; i <= lineCount; i++) {
+        const y = topHeaderY + i * lineHeight;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+
+      // Red Margin Rule
+      ctx.strokeStyle = camScannerLut ? 'rgba(220, 38, 38, 0.42)' : 'rgba(210, 72, 85, 0.52)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(marginX, 0);
+      ctx.lineTo(marginX, height);
+      ctx.stroke();
+
+      // Optional Homography Calibration Guides
+      if (showGuides) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+        ctx.fillRect(0, 0, width, topHeaderY);
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.52)';
+        ctx.setLineDash([8, 6]);
+        ctx.lineWidth = 1.8;
+        for (let i = 1; i <= Math.min(lineCount, 12); i += 2) {
+          const y = topHeaderY + i * lineHeight;
+          ctx.beginPath();
+          ctx.moveTo(marginX, y);
+          ctx.lineTo(width - rightPad, y);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(width - rightPad, topHeaderY);
+        ctx.lineTo(width - rightPad, height - 30);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 5. Wrap Markdown into Placed Lines
+      const baseFontSize = Math.round(lineHeight * 0.74);
+      const blocks = parseMarkdownLines(markdown, enableBold);
+      const placedLines = [];
+
+      for (const block of blocks) {
+        if (block.kind === 'blank') {
+          placedLines.push({ kind: 'blank', marginTag: '', tokens: [] });
+          continue;
+        }
+        const isHeading = block.kind === 'heading';
+        const isBullet = block.kind === 'bullet';
+        const indentPx = isBullet ? Math.round(width * 0.028) : 0;
+        const sizeForBlock = isHeading ? Math.round(baseFontSize * 1.16) : baseFontSize;
+
+        const wordTokens = [];
+        for (const run of block.runs) {
+          const parts = run.text.split(/(\s+)/);
+          for (const part of parts) {
+            if (!part) continue;
+            wordTokens.push({ text: part, bold: run.bold });
+          }
+        }
+
+        let currentTokens = [];
+        let currentWidth = indentPx;
+        let isFirstWrap = true;
+
+        for (const tok of wordTokens) {
+          const spec = getFontSpec(fontFamily, sizeForBlock, tok.bold);
+          ctx.font = spec.fontStr;
+          const tokWidth = ctx.measureText(tok.text).width * (tok.bold ? 1.04 : 1.0);
+
+          if (currentTokens.length > 0 && currentWidth + tokWidth > maxLineWidth && tok.text.trim() !== '') {
+            placedLines.push({
+              kind: block.kind,
+              marginTag: isFirstWrap ? block.marginTag : '',
+              bulletDot: isBullet && isFirstWrap,
+              indentPx,
+              sizePx: sizeForBlock,
+              tokens: currentTokens,
+            });
+            currentTokens = [];
+            currentWidth = indentPx;
+            isFirstWrap = false;
+            if (tok.text.trim() === '') continue;
+          }
+          currentTokens.push(tok);
+          currentWidth += tokWidth;
+        }
+
+        if (currentTokens.length > 0 || block.marginTag) {
+          placedLines.push({
+            kind: block.kind,
+            marginTag: isFirstWrap ? block.marginTag : '',
+            bulletDot: isBullet && isFirstWrap,
+            indentPx,
+            sizePx: sizeForBlock,
+            tokens: currentTokens,
+          });
+        }
+      }
+
+      // 6. Draw Anti-Cloned Ink Characters
+      const maxVisibleLines = Math.min(placedLines.length, lineCount);
+      ctx.textBaseline = 'alphabetic';
+
+      function drawInkChar(ch, x, y, fontStr, fontPx, color, isBold, charIdx, lineIdx) {
+        const n1 = smoothNoise2D(charIdx * 0.42, lineIdx * 0.83, seed + 11) - 0.5;
+        const n2 = smoothNoise2D(charIdx * 0.77 + 5.1, lineIdx * 0.37, seed + 29) - 0.5;
+        const n3 = smoothNoise2D(charIdx * 0.28, lineIdx * 1.15, seed + 53) - 0.5;
+
+        const yDrift = n1 * (lineHeight * 0.14) * jitter;
+        const xDrift = n2 * 1.9 * jitter;
+        const angle = n3 * 0.11 * jitter;
+        const scaleY = 1 + n2 * 0.08 * jitter;
+
+        ctx.save();
+        ctx.translate(x + xDrift, y + yDrift);
+        ctx.rotate(angle);
+        ctx.scale(1, scaleY);
+        ctx.font = fontStr;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+
+        if (isBold) {
+          ctx.globalAlpha = camScannerLut ? 0.98 : 0.95;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.lineWidth = Math.max(0.95, fontPx * (penType === 'gel' ? 0.044 : 0.036));
+          ctx.strokeText(ch, 0, 0);
+          ctx.fillText(ch, 0, 0);
+        } else {
+          const baseAlpha = penType === 'gel' ? 0.9 : 0.81;
+          ctx.globalAlpha = camScannerLut ? Math.min(0.96, baseAlpha + 0.08) : baseAlpha;
+          ctx.fillText(ch, 0, 0);
+        }
+
+        if (penType === 'ballpoint' && !camScannerLut && ch.trim()) {
+          const skipChance = isBold ? 0.07 : 0.24;
+          if (hash2D(charIdx, lineIdx, seed + 97) < skipChance) {
+            ctx.globalAlpha = isBold ? 0.22 : 0.42;
+            ctx.fillStyle = '#f4efe4';
+            const sx = hash2D(charIdx + 3, lineIdx, seed + 131) * (fontPx * 0.42);
+            const sy = -hash2D(charIdx, lineIdx + 7, seed + 149) * (fontPx * 0.48);
+            ctx.fillRect(sx, sy, fontPx * 0.16, 1.8);
+          }
+        }
+        ctx.restore();
+      }
+
+      let scratchDrawn = false;
+
+      for (let i = 0; i < maxVisibleLines; i++) {
+        const line = placedLines[i];
+        if (line.kind === 'blank') continue;
+
+        const baselineY = topHeaderY + (i + 1) * lineHeight - Math.round(lineHeight * 0.18);
+        const lineColor = line.kind === 'heading' ? headingColor : inkColor;
+
+        if (line.marginTag) {
+          const tagSpec = getFontSpec(fontFamily, baseFontSize * 0.96, true);
+          let tx = marginX - Math.round(width * 0.105);
+          ctx.font = tagSpec.fontStr;
+          for (let c = 0; c < line.marginTag.length; c++) {
+            const ch = line.marginTag[c];
+            drawInkChar(ch, tx, baselineY, tagSpec.fontStr, tagSpec.px, headingColor, true, c + 200, i);
+            tx += ctx.measureText(ch).width * 1.02;
+          }
+        }
+
+        if (line.bulletDot) {
+          ctx.save();
+          ctx.fillStyle = inkColor;
+          ctx.globalAlpha = 0.88;
+          ctx.beginPath();
+          ctx.arc(marginX + 18, baselineY - lineHeight * 0.26, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        let cursorX = marginX + 16 + (line.indentPx || 0);
+        const startX = cursorX;
+        let globalChar = 0;
+
+        for (const tok of line.tokens) {
+          const spec = getFontSpec(fontFamily, line.sizePx || baseFontSize, tok.bold);
+          ctx.font = spec.fontStr;
+
+          const shouldScratch =
+            showScratchOut && !scratchDrawn && i === 4 && tok.text.trim().length >= 5 && !tok.bold;
+
+          if (shouldScratch) {
+            scratchDrawn = true;
+            const scratchWord = tok.text.slice(0, 4);
+            const sxStart = cursorX;
+            for (let c = 0; c < scratchWord.length; c++) {
+              const ch = scratchWord[c];
+              drawInkChar(ch, cursorX, baselineY, spec.fontStr, spec.px, lineColor, false, globalChar++, i);
+              cursorX += ctx.measureText(ch).width;
+            }
+            const sxEnd = cursorX + 4;
+            ctx.save();
+            ctx.strokeStyle = lineColor;
+            ctx.globalAlpha = 0.82;
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.moveTo(sxStart - 2, baselineY - lineHeight * 0.18);
+            ctx.lineTo(sxEnd, baselineY - lineHeight * 0.34);
+            ctx.moveTo(sxStart - 1, baselineY - lineHeight * 0.32);
+            ctx.lineTo(sxEnd - 2, baselineY - lineHeight * 0.15);
+            ctx.stroke();
+            ctx.restore();
+            cursorX += 10;
+          }
+
+          for (let c = 0; c < tok.text.length; c++) {
+            const ch = tok.text[c];
+            if (ch !== ' ') {
+              drawInkChar(ch, cursorX, baselineY, spec.fontStr, spec.px, lineColor, tok.bold, globalChar, i);
+            }
+            const adv = ctx.measureText(ch).width * (tok.bold ? 1.04 : 1.0);
+            cursorX += adv + (hash2D(globalChar, i, seed + 19) - 0.5) * 1.1 * jitter;
+            globalChar++;
+          }
+        }
+
+        if (line.kind === 'heading' && cursorX > startX + 20) {
+          ctx.save();
+          ctx.strokeStyle = headingColor;
+          ctx.globalAlpha = 0.82;
+          ctx.lineWidth = 2.1;
+          ctx.lineCap = 'round';
+          for (let pass = 0; pass < 2; pass++) {
+            ctx.beginPath();
+            const uy = baselineY + 6 + pass * 3;
+            ctx.moveTo(startX - 2, uy + (pass === 0 ? 1 : -1));
+            for (let s = 1; s <= 6; s++) {
+              const t = s / 6;
+              const px = startX + (cursorX - startX) * t;
+              const py = uy + (smoothNoise2D(s * 1.3, pass * 4.1, seed + 71) - 0.5) * 3.6;
+              ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+    }
+
+    /* ============================================================================
+       3. PROCEDURAL DESK TEXTURE & THREE.JS 3D NOTEBOOK STAGE
+       ============================================================================ */
+    function createDeskTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+      const grad = ctx.createLinearGradient(0, 0, 512, 512);
+      grad.addColorStop(0, '#1d1916');
+      grad.addColorStop(0.5, '#161413');
+      grad.addColorStop(1, '#10131a');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+
+      for (let y = 0; y < 512; y += 2) {
+        const v = smoothNoise2D(y * 0.04, 1.7, 901);
+        const alpha = 0.03 + v * 0.05;
+        ctx.fillStyle = v > 0.5 ? `rgba(120, 92, 68, ${alpha})` : `rgba(8, 10, 14, ${alpha})`;
+        ctx.fillRect(0, y, 512, 2);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.encoding = THREE.sRGBEncoding;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(2, 2);
+      return tex;
+    }
+
+    const SAMPLE_SHEETS = {
+      hero: `# Assignment 2: Indian Constitution
+
+Q.1 Explain the importance of **DPSP** in India.
+
+Ans: **Directive Principles of State Policy** guide the government toward **social and economic justice** under Part IV.
+
+- Establish a **welfare state** for every citizen
+- Promote **equal pay** and adequate livelihood
+- Article **38, 39 & 47** shape public welfare laws`,
+      step0: `# Physics Lab: Perspective Calibration
+
+Q.1 How does **Border-Writing** keep photos real?
+
+Ans: Instead of cropping away your desk, we lock onto the **4 page corners**, warp only the **transparent ink**, and multiply-blend over real paper shadows.`,
+      step1: `# Assignment 2: Indian Constitution
+
+Q.1 Explain **Fundamental Rights** in Part III.
+
+Ans: Guaranteed by the **Constitution** to protect individual liberty and **equality** before law.
+
+- **Right to Equality** (Articles 14 - 18)
+- **Right to Freedom** (Articles 19 - 22)
+- Heavy **bold** strokes press deeper into paper.`,
+      step2: `# Visual Handwriting Gallery
+
+Q.1 Why avoid robotic computer fonts?
+
+Ans: Pick from **Neat**, **Cursive**, or **Print** styles—or drop your own **.ttf / .otf** file directly into local IndexedDB storage.
+
+- Quick brown fox jumps over **25 lazy dogs**.
+- Every letter gets subtle **Bezier noise**.`,
+      step3: `# Multi-Page Web Worker Export
+
+Q.1 How are **50-page PDFs** exported cleanly?
+
+Ans: Each page cycles across your uploaded notebook photos (**Page i -> Photo i % N**) with **50% Camera Variance** inside an **OffscreenCanvas** worker.
+
+- Crisp **CamScanner LUT** contrast option
+- Realistic **Ballpoint** dry-ink skips`,
+    };
+
+    class Handwrite3DStage {
+      constructor(canvas, fallbackCanvas, config = {}) {
+        this.canvas = canvas;
+        this.fallbackCanvas = fallbackCanvas;
+        this.isHero = Boolean(config.isHero);
+        this.isVisible = true;
+        this.disposed = false;
+
+        this.sheetState = {
+          markdown: config.markdown || SAMPLE_SHEETS.hero,
+          fontFamily: 'Kalam',
+          inkColor: '#1a367c',
+          penType: 'ballpoint',
+          jitter: 0.55,
+          camScannerLut: false,
+          showGuides: this.isHero,
+          enableBold: true,
+          overlayMode: 'overlay',
+          stepIndex: 0,
+        };
+
+        this.camTargetPos = new THREE.Vector3(0.15, 2.35, 3.65);
+        this.camTargetLook = new THREE.Vector3(0, -0.05, 0);
+        this.targetRotY = this.isHero ? -0.14 : -0.1;
+        this.targetRotX = this.isHero ? 0.06 : 0.04;
+        this.userYaw = 0;
+        this.userPitch = 0;
+        this.mouseNormX = 0;
+        this.mouseNormY = 0;
+        this.isDragging = false;
+        this.lastPointerX = 0;
+        this.lastPointerY = 0;
+        this.pinGlowTarget = 1.0;
+        this.stackFanTarget = 0.0;
+        this.deskDropTarget = 0.0;
+        this.penLiftTarget = 0.0;
+
+        this.pageCanvas = document.createElement('canvas');
+        this.pageCanvas.width = 1024;
+        this.pageCanvas.height = 1360;
+
+        this.webglOk = this.initThree();
+        if (this.webglOk) {
+          this.redrawPageTexture();
+          this.bindInteractions();
+          this.observeVisibility();
+          this.observeResize();
+        } else {
+          this.renderFallback();
+        }
+      }
+
+      initThree() {
+        try {
+          if (typeof THREE === 'undefined') return false;
+          this.renderer = new THREE.WebGLRenderer({
+            canvas: this.canvas,
+            antialias: true,
+            alpha: true,
+            powerPreference: 'high-performance',
+          });
+          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          this.renderer.outputEncoding = THREE.sRGBEncoding;
+          this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          this.renderer.toneMappingExposure = 1.12;
+          this.renderer.shadowMap.enabled = true;
+          this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+          this.scene = new THREE.Scene();
+
+          const rect = this.canvas.parentElement.getBoundingClientRect();
+          const aspect = Math.max(rect.width, 1) / Math.max(rect.height, 1);
+          this.camera = new THREE.PerspectiveCamera(36, aspect, 0.1, 40);
+          this.camera.position.copy(this.camTargetPos);
+          this.camera.lookAt(this.camTargetLook);
+          this.renderer.setSize(Math.max(rect.width, 1), Math.max(rect.height, 1), false);
+
+          this.setupLights();
+          this.buildSceneObjects();
+          return true;
+        } catch (err) {
+          console.warn('WebGL unavailable, using 2D fallback:', err);
+          return false;
+        }
+      }
+
+      setupLights() {
+        this.scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0d1015, 0.72));
+
+        const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.18);
+        keyLight.position.set(3.2, 5.8, 3.8);
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.width = 1024;
+        keyLight.shadow.mapSize.height = 1024;
+        keyLight.shadow.bias = -0.0005;
+        this.scene.add(keyLight);
+
+        const rimCyan = new THREE.PointLight(0x38bdf8, 1.35, 11);
+        rimCyan.position.set(-2.9, 2.2, 2.4);
+        this.scene.add(rimCyan);
+
+        const fillBlue = new THREE.PointLight(0x3b82f6, 0.95, 12);
+        fillBlue.position.set(2.8, 1.5, -2.2);
+        this.scene.add(fillBlue);
+      }
+
+      buildSceneObjects() {
+        this.rig = new THREE.Group();
+        this.scene.add(this.rig);
+
+        // 1. Matte Desk Surface
+        const deskTex = createDeskTexture();
+        const deskMat = new THREE.MeshStandardMaterial({
+          map: deskTex,
+          roughness: 0.85,
+          metalness: 0.08,
+          transparent: true,
+          opacity: 1,
+        });
+        this.deskMesh = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.24, 5.6), deskMat);
+        this.deskMesh.position.set(0, -0.22, 0);
+        this.deskMesh.receiveShadow = true;
+        this.rig.add(this.deskMesh);
+
+        // 2. Notebook Assembly
+        this.notebookGroup = new THREE.Group();
+        this.notebookGroup.rotation.y = 0.08;
+        this.rig.add(this.notebookGroup);
+
+        const pageW = 2.02;
+        const pageH = 2.68;
+
+        // Contact Shadow
+        this.pageShadow = new THREE.Mesh(
+          new THREE.PlaneGeometry(pageW * 1.07, pageH * 1.06),
+          new THREE.MeshBasicMaterial({ color: 0x020409, transparent: true, opacity: 0.42 })
+        );
+        this.pageShadow.rotation.x = -Math.PI / 2;
+        this.pageShadow.position.set(0.04, -0.088, 0.05);
+        this.notebookGroup.add(this.pageShadow);
+
+        // Extra Pages (Fan out in Step 4)
+        this.extraPages = [];
+        const backColors = [0xe8e2d5, 0xded7c8];
+        for (let i = 0; i < 2; i++) {
+          const backMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(pageW, 0.022, pageH),
+            new THREE.MeshStandardMaterial({ color: backColors[i], roughness: 0.9, metalness: 0.02 })
+          );
+          backMesh.position.set(0, -0.04 - i * 0.028, 0);
+          backMesh.castShadow = true;
+          backMesh.receiveShadow = true;
+          this.notebookGroup.add(backMesh);
+          this.extraPages.push(backMesh);
+        }
+
+        // Main Beveled Page with Dynamic CanvasTexture
+        this.pageTexture = new THREE.CanvasTexture(this.pageCanvas);
+        this.pageTexture.encoding = THREE.sRGBEncoding;
+        this.pageTexture.anisotropy = Math.min(this.renderer.capabilities.getMaxAnisotropy(), 8);
+
+        const sideMat = new THREE.MeshStandardMaterial({ color: 0xd8d0c0, roughness: 0.9 });
+        const topMat = new THREE.MeshStandardMaterial({ map: this.pageTexture, roughness: 0.78, metalness: 0.02 });
+        this.mainPageMesh = new THREE.Mesh(new THREE.BoxGeometry(pageW, 0.032, pageH), [
+          sideMat, sideMat, topMat, sideMat, sideMat, sideMat,
+        ]);
+        this.mainPageMesh.castShadow = true;
+        this.mainPageMesh.receiveShadow = true;
+        this.notebookGroup.add(this.mainPageMesh);
+
+        // Spiral Wire Binding Rings
+        const ringGeo = new THREE.TorusGeometry(0.068, 0.012, 10, 24);
+        const ringMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.88, roughness: 0.22 });
+        const holeGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.036, 12);
+        const holeMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
+
+        for (let i = 0; i < 17; i++) {
+          const zPos = -pageH * 0.45 + (i / 16) * (pageH * 0.9);
+          const ring = new THREE.Mesh(ringGeo, ringMat);
+          ring.position.set(-pageW / 2 - 0.02, 0.01, zPos);
+          ring.rotation.y = Math.PI * 0.08;
+          this.notebookGroup.add(ring);
+
+          const hole = new THREE.Mesh(holeGeo, holeMat);
+          hole.position.set(-pageW / 2 + 0.045, 0.004, zPos);
+          this.notebookGroup.add(hole);
+        }
+
+        // 3. Four Glowing Cyan Perspective Homography Corner Pins
+        this.homographyGroup = new THREE.Group();
+        const halfW = pageW / 2 + 0.015;
+        const halfH = pageH / 2 + 0.015;
+        const corners = [
+          new THREE.Vector3(-halfW, 0.035, -halfH),
+          new THREE.Vector3(halfW, 0.035, -halfH),
+          new THREE.Vector3(halfW, 0.035, halfH),
+          new THREE.Vector3(-halfW, 0.035, halfH),
+        ];
+
+        this.cornerPins = [];
+        const pinGeo = new THREE.SphereGeometry(0.04, 18, 18);
+        const haloGeo = new THREE.TorusGeometry(0.08, 0.008, 10, 28);
+
+        for (const pt of corners) {
+          const pinMat = new THREE.MeshStandardMaterial({
+            color: 0x38bdf8,
+            emissive: 0x38bdf8,
+            emissiveIntensity: 1.4,
+            roughness: 0.2,
+            transparent: true,
+            opacity: 0.95,
+          });
+          const pin = new THREE.Mesh(pinGeo, pinMat);
+          pin.position.copy(pt);
+          this.homographyGroup.add(pin);
+
+          const haloMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.65 });
+          const halo = new THREE.Mesh(haloGeo, haloMat);
+          halo.rotation.x = Math.PI / 2;
+          halo.position.set(pt.x, pt.y + 0.004, pt.z);
+          this.homographyGroup.add(halo);
+
+          this.cornerPins.push({ pin, halo, pinMat, haloMat });
+        }
+
+        this.frameMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75 });
+        this.homographyGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners), this.frameMat));
+        this.notebookGroup.add(this.homographyGroup);
+
+        // 4. Sculpted Metallic Pen
+        this.penGroup = new THREE.Group();
+        const barrelMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.55, roughness: 0.28 });
+        const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.92, roughness: 0.16 });
+        const accentMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d4ed8, emissiveIntensity: 0.5, metalness: 0.5, roughness: 0.25 });
+
+        const penBody = new THREE.Group();
+        const nibTip = new THREE.Mesh(
+          new THREE.SphereGeometry(0.017, 14, 14),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.5 })
+        );
+        nibTip.position.y = 0.015;
+        penBody.add(nibTip);
+
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.26, 20), chromeMat);
+        cone.rotation.x = Math.PI;
+        cone.position.y = 0.145;
+        cone.castShadow = true;
+        penBody.add(cone);
+
+        const gripRing = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.054, 0.06, 20), accentMat);
+        gripRing.position.y = 0.305;
+        penBody.add(gripRing);
+
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.056, 1.05, 22), barrelMat);
+        barrel.position.y = 0.86;
+        barrel.castShadow = true;
+        penBody.add(barrel);
+
+        const capRing = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.04, 20), chromeMat);
+        capRing.position.y = 1.40;
+        penBody.add(capRing);
+
+        const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.14, 20), barrelMat);
+        capTop.position.y = 1.49;
+        penBody.add(capTop);
+
+        const clip = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.42, 0.025), chromeMat);
+        clip.position.set(0.062, 1.18, 0);
+        penBody.add(clip);
+
+        penBody.rotation.z = -0.46;
+        penBody.rotation.x = 0.24;
+        this.penGroup.add(penBody);
+        this.penGroup.position.set(0.28, 0.18, -0.15);
+        this.notebookGroup.add(this.penGroup);
+
+        // 5. Subtle Ambient Particles
+        const pCount = 40;
+        const positions = new Float32Array(pCount * 3);
+        const pRng = mulberry32(8191);
+        for (let i = 0; i < pCount; i++) {
+          positions[i * 3] = (pRng() - 0.5) * 6.2;
+          positions[i * 3 + 1] = 0.15 + pRng() * 2.2;
+          positions[i * 3 + 2] = (pRng() - 0.5) * 5.0;
+        }
+        const pGeo = new THREE.BufferGeometry();
+        pGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        this.particles = new THREE.Points(
+          pGeo,
+          new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.03, transparent: true, opacity: 0.38 })
+        );
+        this.scene.add(this.particles);
+      }
+
+      redrawPageTexture() {
+        renderNotebookSheet(this.pageCanvas, {
+          width: 1024,
+          height: 1360,
+          markdown: this.sheetState.markdown,
+          fontFamily: this.sheetState.fontFamily,
+          inkColor: this.sheetState.inkColor,
+          penType: this.sheetState.penType,
+          jitter: this.sheetState.jitter,
+          camScannerLut: this.sheetState.camScannerLut,
+          showGuides: this.sheetState.showGuides,
+          enableBold: this.sheetState.enableBold,
+          showScratchOut: true,
+          seed: 314159,
+        });
+        if (this.pageTexture) this.pageTexture.needsUpdate = true;
+        if (!this.webglOk) this.renderFallback();
+      }
+
+      renderFallback() {
+        if (!this.fallbackCanvas) return;
+        this.canvas.classList.add('hidden');
+        this.fallbackCanvas.classList.remove('hidden');
+        renderNotebookSheet(this.fallbackCanvas, {
+          width: 760,
+          height: 1000,
+          markdown: this.sheetState.markdown,
+          fontFamily: this.sheetState.fontFamily,
+          inkColor: this.sheetState.inkColor,
+          penType: this.sheetState.penType,
+          jitter: this.sheetState.jitter,
+          camScannerLut: this.sheetState.camScannerLut,
+          showGuides: this.sheetState.showGuides,
+          enableBold: this.sheetState.enableBold,
+        });
+      }
+
+      updateState(partial) {
+        const prevFont = this.sheetState.fontFamily;
+        Object.assign(this.sheetState, partial);
+
+        if (this.sheetState.overlayMode === 'crop') {
+          this.deskDropTarget = 1.0;
+          this.pinGlowTarget = 0.0;
+        } else {
+          this.deskDropTarget = 0.0;
+          this.pinGlowTarget = this.sheetState.stepIndex === 0 || this.isHero ? 1.0 : 0.35;
+        }
+
+        const doRedraw = () => this.redrawPageTexture();
+        if (partial.fontFamily && partial.fontFamily !== prevFont && document.fonts) {
+          document.fonts.load(`400 28px "${this.sheetState.fontFamily}"`).then(doRedraw).catch(doRedraw);
+        } else {
+          doRedraw();
+        }
+      }
+
+      applyTutorialStep(stepIndex) {
+        this.sheetState.stepIndex = stepIndex;
+        const modeIsCrop = this.sheetState.overlayMode === 'crop';
+
+        if (stepIndex === 0) {
+          this.camTargetPos.set(0.25, 2.38, 3.68);
+          this.camTargetLook.set(0, -0.06, 0);
+          this.pinGlowTarget = modeIsCrop ? 0.0 : 1.0;
+          this.stackFanTarget = 0.0;
+          this.penLiftTarget = 0.14;
+          this.sheetState.showGuides = !modeIsCrop;
+          this.sheetState.markdown = SAMPLE_SHEETS.step0;
+        } else if (stepIndex === 1) {
+          this.camTargetPos.set(-0.32, 2.15, 2.85);
+          this.camTargetLook.set(0.05, 0.02, -0.18);
+          this.pinGlowTarget = modeIsCrop ? 0.0 : 0.32;
+          this.stackFanTarget = 0.0;
+          this.penLiftTarget = 0.0;
+          this.sheetState.showGuides = false;
+          this.sheetState.markdown = SAMPLE_SHEETS.step1;
+        } else if (stepIndex === 2) {
+          this.camTargetPos.set(0.45, 2.02, 2.75);
+          this.camTargetLook.set(0, 0.0, -0.05);
+          this.pinGlowTarget = modeIsCrop ? 0.0 : 0.25;
+          this.stackFanTarget = 0.12;
+          this.penLiftTarget = 0.06;
+          this.sheetState.showGuides = false;
+          this.sheetState.markdown = SAMPLE_SHEETS.step2;
+        } else {
+          this.camTargetPos.set(-0.62, 2.52, 3.72);
+          this.camTargetLook.set(0.06, -0.05, 0.04);
+          this.pinGlowTarget = modeIsCrop ? 0.0 : 0.45;
+          this.stackFanTarget = 1.0;
+          this.penLiftTarget = 0.22;
+          this.sheetState.showGuides = false;
+          this.sheetState.markdown = SAMPLE_SHEETS.step3;
+        }
+        this.redrawPageTexture();
+      }
+
+      bindInteractions() {
+        const el = this.canvas;
+        const onStart = (x, y) => {
+          this.isDragging = true;
+          this.lastPointerX = x;
+          this.lastPointerY = y;
+        };
+        const onMove = (x, y) => {
+          const rect = el.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            this.mouseNormX = ((x - rect.left) / rect.width) * 2 - 1;
+            this.mouseNormY = ((y - rect.top) / rect.height) * 2 - 1;
+          }
+          if (this.isDragging) {
+            const dx = x - this.lastPointerX;
+            const dy = y - this.lastPointerY;
+            this.userYaw = Math.max(-0.65, Math.min(0.65, this.userYaw + dx * 0.0065));
+            this.userPitch = Math.max(-0.35, Math.min(0.38, this.userPitch + dy * 0.0055));
+            this.lastPointerX = x;
+            this.lastPointerY = y;
+          }
+        };
+        const onEnd = () => {
+          this.isDragging = false;
+        };
+
+        el.addEventListener('mousedown', (e) => onStart(e.clientX, e.clientY));
+        window.addEventListener('mousemove', (e) => onMove(e.clientX, e.clientY));
+        window.addEventListener('mouseup', onEnd);
+        el.addEventListener('touchstart', (e) => { if (e.touches.length === 1) onStart(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+        el.addEventListener('touchmove', (e) => { if (e.touches.length === 1 && this.isDragging) onMove(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+        el.addEventListener('touchend', onEnd);
+      }
+
+      observeVisibility() {
+        if (!('IntersectionObserver' in window)) return;
+        new IntersectionObserver((entries) => {
+          for (const entry of entries) this.isVisible = entry.isIntersecting;
+        }, { rootMargin: '120px' }).observe(this.canvas);
+      }
+
+      observeResize() {
+        const parent = this.canvas.parentElement;
+        if (!parent) return;
+        const handleResize = () => {
+          if (!this.renderer || !this.camera) return;
+          const rect = parent.getBoundingClientRect();
+          if (rect.width < 10 || rect.height < 10) return;
+          this.camera.aspect = rect.width / rect.height;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(rect.width, rect.height, false);
+        };
+        if ('ResizeObserver' in window) new ResizeObserver(handleResize).observe(parent);
+        else window.addEventListener('resize', handleResize);
+      }
+
+      tick(elapsedSec) {
+        if (!this.webglOk || !this.isVisible || this.disposed) return;
+
+        const cropCamY = this.deskDropTarget > 0.5 ? 3.25 : this.camTargetPos.y;
+        const cropCamZ = this.deskDropTarget > 0.5 ? 2.15 : this.camTargetPos.z;
+        this.camera.position.x += (this.camTargetPos.x - this.camera.position.x) * 0.06;
+        this.camera.position.y += (cropCamY - this.camera.position.y) * 0.06;
+        this.camera.position.z += (cropCamZ - this.camera.position.z) * 0.06;
+        this.camera.lookAt(this.camTargetLook);
+
+        if (!this.isDragging) {
+          this.userYaw *= 0.992;
+          this.userPitch *= 0.992;
+        }
+
+        const desiredY = this.targetRotY + this.userYaw + this.mouseNormX * 0.12;
+        const desiredX = this.targetRotX + this.userPitch + this.mouseNormY * 0.07;
+        this.rig.rotation.y += (desiredY - this.rig.rotation.y) * 0.08;
+        this.rig.rotation.x += (desiredX - this.rig.rotation.x) * 0.08;
+
+        const targetDeskY = -0.22 - this.deskDropTarget * 0.9;
+        this.deskMesh.position.y += (targetDeskY - this.deskMesh.position.y) * 0.08;
+        this.deskMesh.material.opacity += (1 - this.deskDropTarget - this.deskMesh.material.opacity) * 0.09;
+
+        const pulse = 0.85 + Math.sin(elapsedSec * 3.1) * 0.25;
+        this.frameMat.opacity += (this.pinGlowTarget * 0.72 - this.frameMat.opacity) * 0.09;
+        for (let i = 0; i < this.cornerPins.length; i++) {
+          const cp = this.cornerPins[i];
+          cp.pinMat.opacity += (this.pinGlowTarget * 0.96 - cp.pinMat.opacity) * 0.09;
+          cp.pinMat.emissiveIntensity = this.pinGlowTarget * 1.45 * pulse;
+          cp.haloMat.opacity += (this.pinGlowTarget * 0.58 * pulse - cp.haloMat.opacity) * 0.09;
+          const s = 0.92 + Math.sin(elapsedSec * 2.6 + i * 0.8) * 0.12;
+          cp.halo.scale.set(s, s, 1);
+        }
+
+        for (let i = 0; i < this.extraPages.length; i++) {
+          const p = this.extraPages[i];
+          const k = i + 1;
+          p.position.x += (this.stackFanTarget * (k * 0.26) - p.position.x) * 0.07;
+          p.position.z += (this.stackFanTarget * (k * 0.14) - p.position.z) * 0.07;
+          p.position.y += (-0.04 - i * 0.032 - this.stackFanTarget * (k * 0.035) - p.position.y) * 0.07;
+          p.rotation.y += (this.stackFanTarget * (-k * 0.095) - p.rotation.y) * 0.07;
+        }
+
+        const glideX = -0.45 + ((Math.sin(elapsedSec * 0.72) + 1) * 0.5) * 1.05 + this.mouseNormX * 0.12;
+        const glideZ = -0.48 + Math.sin(elapsedSec * 0.34) * 0.58 + Math.sin(elapsedSec * 6.5) * 0.015;
+        const glideY = 0.11 + this.penLiftTarget + Math.sin(elapsedSec * 2.4) * 0.028;
+        this.penGroup.position.x += (glideX - this.penGroup.position.x) * 0.07;
+        this.penGroup.position.z += (glideZ - this.penGroup.position.z) * 0.07;
+        this.penGroup.position.y += (glideY - this.penGroup.position.y) * 0.07;
+        this.penGroup.rotation.y = Math.sin(elapsedSec * 1.4) * 0.08 + this.mouseNormX * 0.16;
+
+        this.particles.rotation.y = elapsedSec * 0.045;
+        this.particles.position.y = Math.sin(elapsedSec * 0.7) * 0.08;
+
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
+    /* ============================================================================
+       4. SIGNATURE PRELOADER & UNIVERSAL SCROLL-REVEAL ENGINE
+       ============================================================================ */
+    function initPreloaderAndReveals() {
+      const preloader = document.getElementById('preloader');
+      const bar = document.getElementById('preloader-bar');
+      const pct = document.getElementById('preloader-pct');
+      const skipBtn = document.getElementById('preloader-skip');
+      const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      let dismissed = false;
+
+      function triggerHeroReveals() {
+        document.querySelectorAll('[data-hero-reveal]').forEach((el) => {
+          el.classList.add('is-revealed');
+        });
+      }
+
+      function dismissPreloader() {
+        if (dismissed) return;
+        dismissed = true;
+        if (preloader) {
+          preloader.classList.add('is-done');
+          setTimeout(() => {
+            preloader.style.display = 'none';
+          }, 900);
+        }
+        // Unveil staggered hero entrance right as curtain lifts
+        setTimeout(triggerHeroReveals, 140);
+      }
+
+      if (prefersReduced || !preloader) {
+        if (preloader) preloader.style.display = 'none';
+        document.querySelectorAll('[data-reveal]').forEach((el) => el.classList.add('is-revealed'));
+        return;
+      }
+
+      if (skipBtn) {
+        skipBtn.addEventListener('click', dismissPreloader);
+      }
+
+      const durationMs = 1550;
+      const start = performance.now();
+
+      function stepPreloader(now) {
+        if (dismissed) return;
+        const t = Math.min(1, (now - start) / durationMs);
+        // Smooth easeOutQuart progress curve
+        const eased = 1 - Math.pow(1 - t, 3);
+        const val = Math.round(eased * 100);
+        if (bar) bar.style.width = `${val}%`;
+        if (pct) pct.textContent = `${String(val).padStart(2, '0')}%`;
+
+        if (t < 1) {
+          requestAnimationFrame(stepPreloader);
+        } else {
+          setTimeout(dismissPreloader, 120);
+        }
+      }
+      requestAnimationFrame(stepPreloader);
+
+      // Universal IntersectionObserver for all non-hero scroll reveals
+      const scrollRevealEls = Array.from(document.querySelectorAll('[data-reveal]:not([data-hero-reveal])'));
+      if ('IntersectionObserver' in window) {
+        const revealIO = new IntersectionObserver(
+          (entries, obs) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                entry.target.classList.add('is-revealed');
+                obs.unobserve(entry.target);
+              }
+            }
+          },
+          { rootMargin: '0px 0px -8% 0px', threshold: 0.06 }
+        );
+        scrollRevealEls.forEach((el) => revealIO.observe(el));
+      } else {
+        scrollRevealEls.forEach((el) => el.classList.add('is-revealed'));
+      }
+    }
+
+    /* ============================================================================
+       5. MAIN APPLICATION BOOTSTRAP
+       ============================================================================ */
+    const activeStages = [];
+
+    function initApp() {
+      initPreloaderAndReveals();
+
+      // Wire all Launch Studio CTAs to STUDIO_URL ('/studio')
+      document.querySelectorAll('[data-launch-studio]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          window.location.href = STUDIO_URL;
+        });
+      });
+
+      // Initialize Three.js 3D Stages
+      const heroStage = new Handwrite3DStage(
+        document.getElementById('hero-3d-canvas'),
+        document.getElementById('hero-2d-fallback'),
+        { isHero: true, markdown: SAMPLE_SHEETS.hero }
+      );
+      activeStages.push(heroStage);
+
+      const desktopTutorialStage = new Handwrite3DStage(
+        document.getElementById('tutorial-3d-canvas'),
+        document.getElementById('tutorial-2d-fallback'),
+        { isHero: false, markdown: SAMPLE_SHEETS.step0 }
+      );
+      activeStages.push(desktopTutorialStage);
+
+      const mobileTutorialStage = new Handwrite3DStage(
+        document.getElementById('tutorial-3d-canvas-mobile'),
+        null,
+        { isHero: false, markdown: SAMPLE_SHEETS.step0 }
+      );
+      activeStages.push(mobileTutorialStage);
+
+      const tutorialStages = [desktopTutorialStage, mobileTutorialStage];
+
+      // Shared 60 FPS Animation Loop
+      const startTime = performance.now();
+      function animateLoop(now) {
+        const elapsedSec = (now - startTime) * 0.001;
+        for (const st of activeStages) st.tick(elapsedSec);
+        requestAnimationFrame(animateLoop);
+      }
+      requestAnimationFrame(animateLoop);
+
+      // Top Scroll Progress Hairline & Subtle Hero Camera Lift
+      const progressEl = document.getElementById('scroll-progress');
+      function updateScrollProgress() {
+        const doc = document.documentElement;
+        const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
+        const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+        if (progressEl) progressEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+
+        const heroProgress = Math.min(1, window.scrollY / 600);
+        heroStage.camTargetPos.set(0.15 - heroProgress * 0.28, 2.35 + heroProgress * 0.32, 3.65 - heroProgress * 0.22);
+      }
+      window.addEventListener('scroll', updateScrollProgress, { passive: true });
+      updateScrollProgress();
+
+      // Scroll-Synced 4-Step Editorial Walkthrough
+      const stepCards = Array.from(document.querySelectorAll('.editorial-step'));
+      const hudStepPill = document.getElementById('hud-step-pill');
+      const hudModePill = document.getElementById('hud-mode-pill');
+      const hudMetaPill = document.getElementById('hud-meta-pill');
+      const hudCaptionTitle = document.getElementById('hud-caption-title');
+      const hudCaptionDesc = document.getElementById('hud-caption-desc');
+      const hudDots = Array.from(document.querySelectorAll('.hud-dot'));
+      const mobileStepTabs = Array.from(document.querySelectorAll('.mobile-step-tab'));
+      const mobileHudStep = document.getElementById('mobile-hud-step');
+      const mobileHudTag = document.getElementById('mobile-hud-tag');
+
+      const STEP_HUD_COPY = [
+        {
+          mode: 'BORDER OVERLAY',
+          title: '4-Corner Perspective Border Lock',
+          desc: 'Real desk surface and shadows stay untouched while ink warps inside the quad.',
+        },
+        {
+          mode: 'MARKDOWN + BOLD',
+          title: 'Heavy Pen-Pressure Bold & Margin Tags',
+          desc: 'Headings get organic double underlines while **bold** keywords press deeper into paper.',
+        },
+        {
+          mode: 'FONT GALLERY',
+          title: 'Curated Catalog or Custom .ttf/.otf',
+          desc: 'Switch between Kalam, Caveat, Patrick Hand, Homemade Apple, or import your own font.',
+        },
+        {
+          mode: 'MULTI-PAGE PDF',
+          title: 'Multi-Photo Stack & Ink Physics Pipeline',
+          desc: 'Cycles Page i across Photo i % N inside a flat-memory OffscreenCanvas Web Worker.',
+        },
+      ];
+
+      let currentStepIndex = 0;
+
+      function syncHudMeta() {
+        const st = desktopTutorialStage.sheetState;
+        const penLabel = st.penType === 'gel' ? 'GEL' : 'BALLPOINT';
+        const lutLabel = st.camScannerLut ? ' · CRISP' : '';
+        if (hudMetaPill) hudMetaPill.textContent = `${st.fontFamily.toUpperCase()} · ${penLabel}${lutLabel}`;
+        const modeLabel = st.overlayMode === 'crop' ? 'CROP & FLATTEN' : STEP_HUD_COPY[currentStepIndex].mode;
+        if (hudModePill) hudModePill.textContent = modeLabel;
+        if (mobileHudTag) mobileHudTag.textContent = modeLabel;
+      }
+
+      function setActiveTutorialStep(index) {
+        currentStepIndex = index;
+        stepCards.forEach((card, i) => card.classList.toggle('is-active', i === index));
+        hudDots.forEach((dot, i) => {
+          dot.classList.toggle('w-6', i === index);
+          dot.classList.toggle('bg-sky-400', i === index);
+          dot.classList.toggle('w-1.5', i !== index);
+          dot.classList.toggle('bg-white/20', i !== index);
+        });
+        mobileStepTabs.forEach((tab, i) => tab.classList.toggle('active', i === index));
+
+        const numStr = `0${index + 1}`;
+        if (hudStepPill) hudStepPill.textContent = `STEP ${numStr} OF 04`;
+        if (mobileHudStep) mobileHudStep.textContent = `STEP ${numStr} / 04`;
+        if (hudCaptionTitle) hudCaptionTitle.textContent = STEP_HUD_COPY[index].title;
+        if (hudCaptionDesc) hudCaptionDesc.textContent = STEP_HUD_COPY[index].desc;
+
+        tutorialStages.forEach((st) => st.applyTutorialStep(index));
+        syncHudMeta();
+      }
+
+      if ('IntersectionObserver' in window) {
+        const stepIO = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                const idx = Number(entry.target.getAttribute('data-step-index'));
+                if (!Number.isNaN(idx) && idx !== currentStepIndex) setActiveTutorialStep(idx);
+              }
+            }
+          },
+          { rootMargin: '-32% 0px -42% 0px', threshold: 0.1 }
+        );
+        stepCards.forEach((c) => stepIO.observe(c));
+      }
+
+      document.querySelectorAll('[data-jump-step]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-jump-step'));
+          if (Number.isNaN(idx)) return;
+          setActiveTutorialStep(idx);
+          const targetCard = document.getElementById(`step-card-${idx}`);
+          if (targetCard && window.innerWidth >= 1024) {
+            targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        });
+      });
+
+      // Step 1 Inline Toggle: Keep Background vs Crop & Flatten
+      document.querySelectorAll('.overlay-mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-overlay-mode');
+          document.querySelectorAll('.overlay-mode-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          tutorialStages.forEach((st) => st.updateState({ overlayMode: mode, showGuides: mode === 'overlay' && currentStepIndex === 0 }));
+          heroStage.updateState({ overlayMode: mode, showGuides: mode === 'overlay' });
+          syncHudMeta();
+        });
+      });
+
+      // Step 2 Inline Toggle: **Bold** Pen Pressure
+      const stageBoldToggle = document.getElementById('stage-bold-toggle');
+      let stageBoldEnabled = true;
+      if (stageBoldToggle) {
+        stageBoldToggle.addEventListener('click', () => {
+          stageBoldEnabled = !stageBoldEnabled;
+          stageBoldToggle.classList.toggle('active', stageBoldEnabled);
+          stageBoldToggle.textContent = `**Bold** Pressure: ${stageBoldEnabled ? 'ON' : 'OFF'}`;
+          tutorialStages.forEach((st) => st.updateState({ enableBold: stageBoldEnabled }));
+          heroStage.updateState({ enableBold: stageBoldEnabled });
+        });
+      }
+
+      // Step 3 Inline Font Pills
+      document.querySelectorAll('.stage-font-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const fontName = btn.getAttribute('data-stage-font');
+          document.querySelectorAll('.stage-font-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          tutorialStages.forEach((st) => st.updateState({ fontFamily: fontName }));
+          heroStage.updateState({ fontFamily: fontName });
+          syncHudMeta();
+        });
+      });
+
+      // Step 4 Inline Pen & CamScanner Crisp LUT
+      document.querySelectorAll('.stage-pen-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pen = btn.getAttribute('data-stage-pen');
+          document.querySelectorAll('.stage-pen-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          tutorialStages.forEach((st) => st.updateState({ penType: pen }));
+          heroStage.updateState({ penType: pen });
+          syncHudMeta();
+        });
+      });
+
+      const stageLutBtn = document.getElementById('stage-lut-toggle');
+      const stageLutDot = document.getElementById('stage-lut-dot');
+      let stageLutEnabled = false;
+      if (stageLutBtn) {
+        stageLutBtn.addEventListener('click', () => {
+          stageLutEnabled = !stageLutEnabled;
+          stageLutBtn.classList.toggle('active', stageLutEnabled);
+          if (stageLutDot) {
+            stageLutDot.classList.toggle('bg-sky-400', stageLutEnabled);
+            stageLutDot.classList.toggle('bg-slate-500', !stageLutEnabled);
+          }
+          tutorialStages.forEach((st) => st.updateState({ camScannerLut: stageLutEnabled }));
+          heroStage.updateState({ camScannerLut: stageLutEnabled });
+          syncHudMeta();
+        });
+      }
+
+      // Live Mini Handwriting Sandbox
+      const sandboxInput = document.getElementById('sandbox-input');
+      const sandboxCanvas = document.getElementById('sandbox-canvas');
+      const sandboxWrap = document.getElementById('sandbox-canvas-wrap');
+      const sandboxFontSelect = document.getElementById('sandbox-font-select');
+      const sandboxJitter = document.getElementById('sandbox-jitter');
+      const sandboxBoldBtn = document.getElementById('sandbox-bold-btn');
+      const sandboxLutBtn = document.getElementById('sandbox-lut-btn');
+      const sandboxResetBtn = document.getElementById('sandbox-reset-btn');
+      const defaultSandboxMarkdown = sandboxInput.value;
+
+      const sandboxState = {
+        penType: 'ballpoint',
+        inkColor: '#1a367c',
+        fontFamily: 'Kalam',
+        jitter: 0.55,
+        camScannerLut: false,
+      };
+
+      function drawSandbox() {
+        const rect = sandboxWrap.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const targetW = Math.max(480, Math.round(rect.width * dpr));
+        const targetH = Math.max(420, Math.round(rect.height * dpr));
+        renderNotebookSheet(sandboxCanvas, {
+          width: targetW,
+          height: targetH,
+          markdown: sandboxInput.value,
+          fontFamily: sandboxState.fontFamily,
+          inkColor: sandboxState.inkColor,
+          penType: sandboxState.penType,
+          jitter: sandboxState.jitter,
+          camScannerLut: sandboxState.camScannerLut,
+          showGuides: false,
+          showScratchOut: false,
+          enableBold: true,
+          seed: 77421,
+        });
+      }
+
+      let sandboxTimer = null;
+      function scheduleSandboxDraw() {
+        clearTimeout(sandboxTimer);
+        sandboxTimer = setTimeout(drawSandbox, 35);
+      }
+
+      sandboxInput.addEventListener('input', scheduleSandboxDraw);
+
+      function wrapSelectionBold() {
+        const start = sandboxInput.selectionStart;
+        const end = sandboxInput.selectionEnd;
+        const val = sandboxInput.value;
+        const selected = val.slice(start, end);
+        if (selected.startsWith('**') && selected.endsWith('**') && selected.length >= 4) {
+          const unwrapped = selected.slice(2, -2);
+          sandboxInput.value = val.slice(0, start) + unwrapped + val.slice(end);
+          sandboxInput.setSelectionRange(start, start + unwrapped.length);
+        } else {
+          const replacement = selected ? `**${selected}**` : '**bold keyword**';
+          sandboxInput.value = val.slice(0, start) + replacement + val.slice(end);
+          sandboxInput.setSelectionRange(start + 2, start + replacement.length - 2);
+        }
+        sandboxInput.focus();
+        drawSandbox();
+      }
+
+      sandboxBoldBtn.addEventListener('click', wrapSelectionBold);
+      sandboxInput.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+          e.preventDefault();
+          wrapSelectionBold();
+        }
+      });
+
+      document.querySelectorAll('[data-md-insert]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const snippet = btn.getAttribute('data-md-insert');
+          const pos = sandboxInput.selectionStart;
+          const val = sandboxInput.value;
+          const prefix = pos > 0 && val[pos - 1] !== '\n' ? '\n' : '';
+          sandboxInput.value = val.slice(0, pos) + prefix + snippet + val.slice(pos);
+          const nextPos = pos + prefix.length + snippet.length;
+          sandboxInput.setSelectionRange(nextPos, nextPos);
+          sandboxInput.focus();
+          drawSandbox();
+        });
+      });
+
+      document.querySelectorAll('.sandbox-pen-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sandboxState.penType = btn.getAttribute('data-sandbox-pen');
+          document.querySelectorAll('.sandbox-pen-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          drawSandbox();
+        });
+      });
+
+      document.querySelectorAll('.sandbox-color-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sandboxState.inkColor = btn.getAttribute('data-sandbox-color');
+          document.querySelectorAll('.sandbox-color-btn').forEach((b) => {
+            const active = b === btn;
+            b.classList.toggle('border-sky-300', active);
+            b.classList.toggle('ring-2', active);
+            b.classList.toggle('ring-sky-400/30', active);
+            b.classList.toggle('scale-105', active);
+            b.classList.toggle('border-white/30', !active);
+          });
+          drawSandbox();
+        });
+      });
+
+      sandboxFontSelect.addEventListener('change', () => {
+        sandboxState.fontFamily = sandboxFontSelect.value;
+        if (document.fonts) {
+          document.fonts.load(`400 28px "${sandboxState.fontFamily}"`).then(drawSandbox).catch(drawSandbox);
+        } else {
+          drawSandbox();
+        }
+      });
+
+      if (sandboxJitter) {
+        sandboxJitter.addEventListener('input', () => {
+          sandboxState.jitter = Number(sandboxJitter.value) / 100;
+          scheduleSandboxDraw();
+        });
+      }
+
+      sandboxLutBtn.addEventListener('click', () => {
+        sandboxState.camScannerLut = !sandboxState.camScannerLut;
+        sandboxLutBtn.classList.toggle('active', sandboxState.camScannerLut);
+        drawSandbox();
+      });
+
+      sandboxResetBtn.addEventListener('click', () => {
+        sandboxInput.value = defaultSandboxMarkdown;
+        drawSandbox();
+      });
+
+      if ('ResizeObserver' in window) {
+        new ResizeObserver(() => scheduleSandboxDraw()).observe(sandboxWrap);
+      } else {
+        window.addEventListener('resize', scheduleSandboxDraw);
+      }
+
+      // Cursor Spotlight Hover Glow on the 3 Engine Cards
+      document.querySelectorAll('.engine-card').forEach((card) => {
+        card.addEventListener('pointermove', (e) => {
+          const rect = card.getBoundingClientRect();
+          card.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`);
+          card.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`);
+        });
+      });
+
+      // Initial Draw + Redraw Once Fonts Finish Loading
+      drawSandbox();
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => {
+          activeStages.forEach((st) => st.redrawPageTexture());
+          drawSandbox();
+        });
+      }
+    }
+
+    window.addEventListener('load', initApp);
+  </script>
+</body>
 </html>

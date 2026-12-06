@@ -6,3 +6,4 @@ dist/
 Thumbs.db
 linkedin-screenshots/
 ui-verify/
+.vercel/

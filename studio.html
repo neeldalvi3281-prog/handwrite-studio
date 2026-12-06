@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0d12" />
+    <meta
+      name="description"
+      content="Handwrite Studio turns long-form text into realistic handwriting on real assignment sheets — fully offline."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1218'/%3E%3Cpath d='M18 46l4-14 20-20 8 8-20 20-12 6z' fill='%237aa2f7'/%3E%3C/svg%3E"
+    />
+    <title>Handwrite Studio</title>
+  </head>
+  <body>
+    <div id="app" class="app app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Handwrite Studio — back to guide">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19l7-7 2 2-7 7-2-2z" />
+              <path d="M16 6l2-2 4 4-2 2" />
+              <path d="M4 20l3.5-.8L17 9.7 14.3 7 4.8 16.5 4 20z" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <span class="brand-name">Handwrite Studio</span>
+            <span class="brand-tag">Local-first sheet lab</span>
+          </div>
+        </a>
+
+        <div class="toolbar">
+          <div class="select-group">
+            <label for="sheet-select">Sheet template</label>
+            <div class="select-wrap">
+              <select id="sheet-select" aria-label="Sheet template"></select>
+            </div>
+          </div>
+          <div class="toolbar-actions">
+            <button type="button" id="calibrate-btn" class="button button-ghost" disabled>
+              Calibrate Sheet
+            </button>
+            <button type="button" id="upload-btn" class="button button-ghost" disabled>
+              Upload Assignment Sheet
+            </button>
+            <button type="button" id="delete-btn" class="button button-danger-ghost" disabled>
+              Delete
+            </button>
+            <button type="button" id="font-studio-btn" class="button button-ghost" disabled>
+              Font Studio
+            </button>
+            <button type="button" id="export-pdf-btn" class="button button-primary" disabled>
+              Export PDF
+            </button>
+            <input
+              id="upload-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/*"
+              multiple
+              hidden
+            />
+          </div>
+        </div>
+
+        <div class="topbar-meta">
+          <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+          <span id="storage-status">Loading…</span>
+        </div>
+      </header>
+
+      <main class="studio-root" id="studio-root" aria-label="Handwriting workspace"></main>
+    </div>
+
+    <div id="export-progress" class="export-progress" hidden aria-live="polite">
+      <div class="export-progress-inner">
+        <span class="export-progress-label" id="export-progress-label">Exporting PDF…</span>
+        <progress id="export-progress-bar" max="100" value="0"></progress>
+      </div>
+    </div>
+
+    <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

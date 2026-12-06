@@ -114,6 +114,9 @@ select {
   align-items: center;
   gap: 12px;
   flex: none;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
 }
 
 .brand-mark {
