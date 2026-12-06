@@ -213,3 +213,19 @@ In the browser, Export PDF falls back to a normal Blob download. Inside Tauri it
 ## Privacy
 
 No accounts. No analytics. No external requests after the app loads. Everything you type, photograph or generate remains on your device.
+
+
+---
+
+## v1.4 - 3D Landing Page at / + Multi-Page /studio
+
+Handwrite Studio is now a multi-page Vite app:
+
+- **/** - self-contained 3D interactive landing page (index.html): Three.js (CDN) + 2D fallback, scroll-synced 4-step walkthrough, polished title + favicon + Open Graph (og:title, og:description). Every Launch Studio CTA navigates to /studio (STUDIO_URL = '/studio').
+- **/studio** - the full Handwrite Studio workspace (studio.html, unchanged app + /src/main.ts, #app, all IDs). Hard reload on /studio returns HTTP 200. The top-left brand / Guide link goes back to /. Header stays a single sticky row; Realism stays scrollable.
+- **Vite multi-page build**: build.rollupOptions.input = { main: index.html, studio: studio.html }; inline plugin rewrites /studio + /studio/ -> /studio.html for vite dev and vite preview.
+- **Vercel**: vercel.json cleanUrls + /studio and /studio/ -> /studio.html; / serves index.html. Studio lazy chunks + /fonts/*.ttf still resolve. Studio entry stays under 100 KB gzipped.
+- **Routes**: http://localhost:4173/ , .../studio , .../studio/ . Production: <url>/ , <url>/studio , <url>/studio/ .
+- No v1.0-v1.3 regressions. Strict TypeScript, no any, no React/Vue, no Math.random() in src/engine/, no new runtime dependencies.
+
+Note: the landing page intentionally uses CDN scripts (Three.js, Tailwind CDN) and Google Fonts; the Studio workspace itself remains offline/local-first. The landing Tailwind CDN emits a non-fatal "cdn.tailwindcss.com should not be used in production" warning (not an error) - switch to a local PostCSS/Tailwind build for a fully self-contained production page if desired.
